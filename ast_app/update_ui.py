@@ -9,11 +9,12 @@ import time
 
 from PySide6.QtCore import QObject, Signal, QTimer
 from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout, QPlainTextEdit,
-                              QProgressBar, QMessageBox, QCheckBox, QWidget)
+                              QProgressBar, QMessageBox, QCheckBox, QWidget, QFileDialog)
 
 from . import __version__
 from .updates import open_url
 from .updates import check_release, download_release, start_installer, configured_repository
+from .updates import SYNC_PREVIEW_ASSET, UpdateError, check_sync_preview, download_sync_preview
 from .widgets import label, button, guarded
 
 
@@ -107,6 +108,7 @@ class UpdateDialog(QDialog):
 
 class UpdateController(QObject):
     state_changed = Signal(str)
+    preview_changed = Signal(object, str)
 
     def __init__(self, window, db, demo=False):
         super().__init__(window)
@@ -145,9 +147,25 @@ class UpdateController(QObject):
         self.state_changed.emit("Neue Version wird gesucht …")
         self.db.save_settings({"update_last_attempt": str(time.time())})
         self.job = Job(self)
-        self.job.success.connect(lambda release: self.finished(release, manual))
+        self.job.success.connect(lambda result: self.checked(result, manual))
         self.job.failure.connect(lambda message: self.failed(message, manual))
-        self.job.run(lambda: check_release(repo, opener=open_url))
+        self.job.run(lambda: self.find_releases(repo, manual))
+
+    @staticmethod
+    def find_releases(repo, manual):
+        release = check_release(repo, opener=open_url)
+        if not manual:
+            return release, None, ""
+        try:
+            return release, check_sync_preview(repo, opener=open_url), ""
+        except UpdateError as error:
+            return release, None, str(error)
+
+    def checked(self, result, manual):
+        release, preview, message = result
+        if manual:
+            self.preview_changed.emit(preview, message)
+        self.finished(release, manual, preview_available=preview is not None)
 
     def failed(self, message, manual):
         self.busy = False
@@ -156,11 +174,13 @@ class UpdateController(QObject):
         # Offline starts remain silent; an explicit check gets a visible result.
         if manual: QMessageBox.information(self.window, "Versionsprüfung", message)
 
-    def finished(self, release, manual):
+    def finished(self, release, manual, preview_available=False):
         self.busy = False
-        self.state_changed.emit(f"Version {release.version} ist verfügbar." if release else f"Version {__version__} ist aktuell.")
+        self.state_changed.emit(f"Version {release.version} ist verfügbar." if release
+                                else f"Stabile Version {__version__} ist aktuell.")
         if not release:
-            if manual: QMessageBox.information(self.window, "Du bist auf dem neuesten Stand", f"Version {__version__} ist aktuell.")
+            if manual and not preview_available:
+                QMessageBox.information(self.window, "Versionsprüfung", f"Stabile Version {__version__} ist aktuell.")
             return
         settings = self.db.settings()
         try: snoozed_until = float(settings.get("update_snoozed_until", "0"))
@@ -182,6 +202,7 @@ class UpdateSettings(QWidget):
     def __init__(self, db, controller):
         super().__init__()
         self.db, self.controller = db, controller
+        self.preview = self.preview_job = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(16)
@@ -192,10 +213,18 @@ class UpdateSettings(QWidget):
         controller.state_changed.connect(self.state.setText)
         layout.addWidget(self.state)
         layout.addWidget(button("Jetzt nach Updates suchen", lambda: controller.check(True), True))
+        self.preview_status = label("", "muted")
+        self.preview_status.setWordWrap(True)
+        self.preview_status.hide()
+        layout.addWidget(self.preview_status)
+        self.preview_button = button("Synchronisations-Testversion herunterladen", self.download_preview)
+        self.preview_button.hide()
+        layout.addWidget(self.preview_button)
+        controller.preview_changed.connect(self.show_preview)
         self.auto = QCheckBox("Beim Start automatisch nach neuen Versionen suchen")
         self.auto.toggled.connect(self.save_auto)
         layout.addWidget(self.auto)
-        help_text = label("Neue Versionen werden automatisch über den fest eingebauten AST-Update-Kanal gefunden. Es sind keine GitHub-Verbindung und keine Zugangsdaten erforderlich.", "muted")
+        help_text = label("Stabile Versionen werden automatisch gesucht. Die manuelle Suche zeigt zusätzlich die Synchronisations-Testversion, sobald sie zum Download bereitsteht.", "muted")
         help_text.setWordWrap(True)
         layout.addWidget(help_text)
         layout.addStretch()
@@ -211,3 +240,39 @@ class UpdateSettings(QWidget):
 
     def save_auto(self, checked):
         self.db.save_settings({"update_auto": "1" if checked else "0"})
+
+    def show_preview(self, release, error):
+        self.preview = release
+        self.preview_button.setVisible(release is not None)
+        self.preview_status.setVisible(bool(release or error))
+        if self.preview_job:
+            return
+        message = ("Synchronisations-Testversion verfügbar. Das ZIP startet separat mit Demodaten."
+                   if release else f"Testversion konnte nicht geprüft werden: {error}" if error else "")
+        self.preview_status.setText(message)
+
+    def download_preview(self):
+        if self.preview is None or self.preview_job is not None:
+            return
+        filename, _ = QFileDialog.getSaveFileName(self, "Testversion speichern", SYNC_PREVIEW_ASSET,
+                                                  "ZIP-Datei (*.zip)")
+        if not filename:
+            return
+        release, job = self.preview, Job(self)
+        self.preview_job = job
+        self.preview_button.setEnabled(False)
+        self.preview_status.setText("ZIP-Datei wird heruntergeladen und geprüft …")
+        job.progress.connect(lambda done, total: self.preview_status.setText(
+            f"Testversion wird heruntergeladen … {done * 100 // total} %"))
+        job.success.connect(lambda path: self.preview_done(
+            f"Gespeichert unter {path}. ZIP vollständig entpacken und AST-Verwaltung.exe starten."))
+        job.failure.connect(self.preview_done)
+        job.run(lambda: download_sync_preview(release, filename, job.progress.emit,
+                                               job.cancel.is_set, open_url))
+
+    def preview_done(self, message):
+        self.preview_job.deleteLater()
+        self.preview_job = None
+        self.preview_button.setEnabled(True)
+        self.preview_status.setVisible(True)
+        self.preview_status.setText(message)

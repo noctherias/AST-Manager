@@ -11,7 +11,9 @@ from urllib.request import Request
 
 from ast_app.updates import (ASSET_NAME, Release, UpdateError, version_tuple, repository_name,
                              parse_release, check_release, download_release, open_url,
-                             GithubRedirect, start_installer, configured_repository)
+                             GithubRedirect, start_installer, configured_repository,
+                             SYNC_PREVIEW_TAG, SYNC_PREVIEW_ASSET, check_sync_preview,
+                             download_sync_preview)
 
 
 REPO = "manueltuescher/AST-Manager"
@@ -27,6 +29,34 @@ def metadata():
 
 
 class UpdateTests(unittest.TestCase):
+    def test_preview_discovery_and_verified_save_are_separate_from_installer(self):
+        payload = b"PK\x03\x04test ZIP bytes"
+        data = metadata()
+        data.update(tag_name=SYNC_PREVIEW_TAG, prerelease=True)
+        data["assets"][0].update(
+            name=SYNC_PREVIEW_ASSET, size=len(payload),
+            digest="sha256:" + hashlib.sha256(payload).hexdigest(),
+            browser_download_url=f"https://github.com/{REPO}/releases/download/{SYNC_PREVIEW_TAG}/{SYNC_PREVIEW_ASSET}",
+        )
+
+        def opener(url):
+            self.assertEqual(url, f"https://api.github.com/repos/{REPO}/releases/tags/{SYNC_PREVIEW_TAG}")
+            return io.BytesIO(json.dumps(data).encode())
+
+        preview = check_sync_preview(REPO, opener=opener)
+        self.assertIsNone(parse_release(data, REPO, "0.2.0"))
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / SYNC_PREVIEW_ASSET
+            download_sync_preview(preview, target, opener=lambda url: io.BytesIO(payload))
+            self.assertEqual(target.read_bytes(), payload)
+            with self.assertRaises(UpdateError):
+                download_sync_preview(preview, target, opener=lambda url: io.BytesIO(payload[:-1]))
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertFalse(list(Path(temp).glob("*.part")))
+        data["assets"][0]["browser_download_url"] = "https://example.com/preview.zip"
+        with self.assertRaises(UpdateError):
+            check_sync_preview(REPO, opener=opener)
+
     def test_versions_and_release_policy(self):
         self.assertGreater(version_tuple("0.10.0"), version_tuple("0.9.9"))
         self.assertEqual(repository_name(f"https://github.com/{REPO}.git"), REPO)
