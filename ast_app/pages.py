@@ -754,7 +754,7 @@ class SettingsPage(Page):
         self.web_status.setWordWrap(True)
         web_layout.addWidget(self.web_status)
         web_layout.addStretch()
-        self.tabs.addTab(web, "Web-Synchronisation")
+        self.tabs.addTab(web, "Bisherige Web-Synchronisation")
 
     def refresh(self):
         people = self.db.employees()

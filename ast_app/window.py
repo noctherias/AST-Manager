@@ -238,6 +238,7 @@ class MainWindow(QMainWindow):
     def prepare_shutdown(self):
         if self._closing: return
         self._closing = True
+        self.pages[4].central_sync_settings.stop()
         self.pages[4].persist_company()
         for field in self.pages[4].company_fields.values():
             field.editingFinished.disconnect(self.pages[4].persist_company)

@@ -20,6 +20,12 @@ class Parent:
 
 
 class ExportPathTests(unittest.TestCase):
+    def test_unavailable_network_drive_uses_local_default(self):
+        local = export_paths.default_directory()
+        with patch.object(export_paths.os, "name", "nt"), \
+             patch.object(type(export_paths.DEFAULT_EXPORT_ROOT), "is_dir", side_effect=PermissionError):
+            self.assertEqual(export_paths.default_directory("salary_pdf"), local)
+
     def test_every_export_uses_its_server_subfolder_by_default(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -50,8 +50,12 @@ def setting_key(export_key: str) -> str:
 def default_directory(export_key: str = "") -> Path:
     if os.name == "nt" and export_key in DEFAULT_EXPORT_FOLDERS:
         server_folder = DEFAULT_EXPORT_ROOT / DEFAULT_EXPORT_FOLDERS[export_key]
-        if server_folder.is_dir():
-            return server_folder
+        try:
+            if server_folder.is_dir():
+                return server_folder
+        except OSError:
+            # A disconnected or unauthenticated network drive can raise on Windows.
+            pass
     documents = Path.home() / "Documents"
     return documents if documents.exists() else Path.home()
 

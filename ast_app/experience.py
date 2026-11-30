@@ -831,10 +831,26 @@ class Settings(SettingsPage):
         appearance_layout.addWidget(self.background_logo)
         appearance_layout.addStretch()
         self.tabs.addTab(appearance, "Darstellung")
+        preparation = QWidget()
+        preparation_layout = QVBoxLayout(preparation)
+        preparation_layout.addWidget(label("Erstmigration vorbereiten", "sectionTitle"))
+        migration_hint = label("Sichere den lokalen Datenstand und vergleiche Sicherungen mehrerer Arbeitsplätze.")
+        migration_hint.setWordWrap(True)
+        preparation_layout.addWidget(migration_hint)
+        preparation_layout.addWidget(button("Migrationsprüfung öffnen", self.open_migration_review))
+        preparation_layout.addStretch()
+        self.tabs.addTab(preparation, "Migrationsprüfung")
+        from .central_sync_ui import CentralSyncSettings
+        self.central_sync_settings = CentralSyncSettings(db)
+        self.tabs.addTab(self.central_sync_settings, "Zentraler Server")
         self.company_status = label("Firmendaten werden beim Verlassen eines Feldes gespeichert.", "muted")
         company.layout().insertWidget(0, self.company_status)
         self.refresh()
         for w in self.company_fields.values(): w.editingFinished.connect(self.persist_company)
+
+    def open_migration_review(self):
+        from .migration_ui import MigrationReviewDialog
+        MigrationReviewDialog(self, self.db).exec()
 
     @guarded
     def persist_company(self):

@@ -15,6 +15,8 @@ def main():
     parser.add_argument("--data-dir", type=Path, help="Abweichender Speicherordner")
     parser.add_argument("--smoke-test", action="store_true", help="Start, Datenbank und alle Seiten prüfen, dann beenden")
     args = parser.parse_args()
+    import ast_app
+    sync_preview = getattr(ast_app, "SYNC_PREVIEW", False)
     from PySide6.QtCore import QLocale, QLockFile, QObject, Signal, Slot
     from PySide6.QtWidgets import QApplication, QMessageBox
     from ast_app.database import Database
@@ -23,7 +25,10 @@ def main():
     from ast_app.theme import apply_theme
     from ast_app.window import MainWindow
 
-    root = args.data_dir or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AST-Erfassungstool"
+    if sync_preview:
+        args.demo = True
+    folder = "AST-Synchronisation-Testversion" if sync_preview else "AST-Erfassungstool"
+    root = args.data_dir or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / folder
     root.mkdir(parents=True, exist_ok=True)
     filename = "ast-demo.sqlite3" if args.demo else "ast.sqlite3"
     logging.basicConfig(filename=root / "ast.log", level=logging.INFO, encoding="utf-8",
@@ -67,6 +72,8 @@ def main():
 
         sys.excepthook = exception_hook
         window = MainWindow(db, args.demo)
+        if sync_preview:
+            window.setWindowTitle("AST Verwaltung · Synchronisation-Testversion")
         window.exception_bridge = exception_bridge
         if args.smoke_test:
             window.show()

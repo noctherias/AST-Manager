@@ -41,6 +41,23 @@ QLocale.setDefault(QLocale(QLocale.Language.German, QLocale.Country.Switzerland)
 
 
 class UiTests(unittest.TestCase):
+    def test_migration_review_is_reachable_and_requires_main_source(self):
+        from ast_app.migration_review import read_backup
+        from ast_app.migration_ui import MigrationReviewDialog
+
+        window = MainWindow(self.db, True)
+        settings = window.pages[4]
+        self.assertIn("Migrationsprüfung",
+                      [settings.tabs.tabText(index) for index in range(settings.tabs.count())])
+        path = Path(self.temp.name) / "migration.sqlite3"
+        self.db.backup(path)
+        source = read_backup(path, self.temp.name)
+        dialog = MigrationReviewDialog(window, self.db)
+        dialog.show_sources([source, source])
+        self.assertIn("Hauptbestand", dialog.differences.toPlainText())
+        self.assertIn("Mitarbeiter:", dialog.overview.toPlainText())
+        dialog.main_source.setCurrentIndex(1)
+        self.assertIn("Keine Abweichungen", dialog.differences.toPlainText())
     def test_tables_allow_multiple_selected_rows(self):
         table = Table(["Wert"])
         table.populate([["A"], ["B"], ["C"]], [10, 11, 12])
