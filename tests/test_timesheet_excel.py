@@ -75,6 +75,17 @@ class TimesheetExcelTests(unittest.TestCase):
                 for address, value in totals.items():
                     self.assertEqual(float(cell(annual, address).findtext("x:v", namespaces=NS)), value)
 
+    def test_hire_date_before_export_year_starts_entitlement_on_january_first(self):
+        employee = {"first_name": "Max", "last_name": "Muster", "code": "AST-999"}
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "export.xlsm"
+            export_timesheet(target, employee, 2026, [], employment_start="2025-05-26")
+            with zipfile.ZipFile(target) as exported:
+                annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
+        self.assertEqual(cell(annual, "A44").findtext("x:is/x:t", namespaces=NS),
+                         "Ferienkontingent ab 01.01.2026 (h)")
+        self.assertEqual(float(cell(annual, "AL44").findtext("x:v", namespaces=NS)), 173.0)
+
     def test_military_absence_is_excluded_from_vacation_totals(self):
         employee = {"first_name": "Max", "last_name": "Muster", "code": "AST-999"}
         records = [
@@ -214,7 +225,7 @@ class TimesheetExcelTests(unittest.TestCase):
                 self.assertEqual(annual.find(".//x:row[@r='43']", NS).get("hidden"), "1")
                 self.assertIsNone(annual.find(".//x:row[@r='44']", NS).get("hidden"))
                 self.assertEqual(cell(annual, "A44").find("x:is/x:t", NS).text,
-                                 "Ferienkontingent 01.01.-31.12.2026 (h)")
+                                 "Ferienkontingent ab 01.01.2026 (h)")
                 self.assertIsNone(cell(annual, "B44").find("x:v", NS))
                 self.assertAlmostEqual(float(cell(annual, "AL44").find("x:v", NS).text), 173.0)
                 settings = ET.fromstring(exported.read("xl/worksheets/sheet1.xml"))
@@ -350,7 +361,7 @@ class TimesheetExcelTests(unittest.TestCase):
                 self.assertEqual(fill_rgb(styles, annual, "N17"), "FFD9DEE2")
                 self.assertNotEqual(fill_rgb(styles, annual, "N18"), "FFD9DEE2")
                 self.assertEqual(cell(annual, "A44").find("x:is/x:t", NS).text,
-                                 "Ferienkontingent ab Eintritt 15.05.2026 (h)")
+                                 "Ferienkontingent ab 15.05.2026 (h)")
                 self.assertAlmostEqual(float(cell(annual, "AL44").find("x:v", NS).text), expected / 100)
                 self.assertAlmostEqual(float(cell(annual, "AL45").find("x:v", NS).text), expected / 100)
 
