@@ -410,6 +410,21 @@ class UiTests(unittest.TestCase):
         self.assertEqual(saved["worked_minutes"], 525)
         self.assertIsNone(saved["start_1"])
 
+    def test_military_can_be_recorded_for_several_days_without_a_note(self):
+        employee = self.db.employees()[0]
+        dialog = BulkTimeDialog(None, self.db, employee, 2026)
+        dialog.fields["start_day"].setDate(QDate(2026, 1, 5))
+        dialog.fields["end_day"].setDate(QDate(2026, 1, 9))
+        reason = dialog.fields["code"]
+        reason.setCurrentIndex(reason.findData("MIL"))
+        dialog.overwrite.setChecked(True)
+        dialog.submit()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        rows = [row for row in self.db.time_records(employee["id"], 2026)
+                if "2026-01-05" <= row["day"] <= "2026-01-09"]
+        self.assertEqual(len(rows), 5)
+        self.assertTrue(all(row["code"] == "M" and row["note"] == "Militärdienst" for row in rows))
+
     def test_bulk_time_dialog_uses_shorter_friday(self):
         employee = self.db.employees()[0]
         dialog = BulkTimeDialog(None, self.db, employee, 2026)

@@ -34,6 +34,25 @@ def fill_rgb(styles, sheet, reference):
 
 
 class TimesheetExcelTests(unittest.TestCase):
+    def test_military_absence_is_excluded_from_vacation_totals(self):
+        employee = {"first_name": "Max", "last_name": "Muster", "code": "AST-999"}
+        records = [
+            {"day": "2026-01-05", "worked_minutes": 525, "code": "F", "note": "Militär"},
+            {"day": "2026-01-06", "worked_minutes": 525, "code": "M", "note": "Militärdienst"},
+            {"day": "2026-01-07", "worked_minutes": 525, "code": "F", "note": "Ferien"},
+        ]
+        totals = monthly_summary(records, 2026, 1)
+        self.assertEqual((totals["vacation"], totals["other"]), (525, 1050))
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "export.xlsm"
+            export_timesheet(target, employee, 2026, records, "AST Elektro AG")
+            with zipfile.ZipFile(target) as exported:
+                january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
+                annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
+                self.assertEqual(cell(january, "J8").findtext("x:is/x:t", namespaces=NS), "M")
+                self.assertEqual(float(cell(january, "P37").findtext("x:v", namespaces=NS)), 8.75)
+                self.assertEqual(float(cell(annual, "AL38").findtext("x:v", namespaces=NS)), 8.75)
+
     def test_original_package_and_macros_survive_exact_cell_export(self):
         template = Path("templates/Zeiterfassung_Vorlage.xlsm")
         with tempfile.TemporaryDirectory() as folder:

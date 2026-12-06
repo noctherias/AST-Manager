@@ -13,6 +13,8 @@ TIME_CODES = {
     "M": "Andere begründete Minderzeit",
     "H": "Feiertag",
 }
+MILITARY_REASON = "MIL"  # Form selection; stored as M so Excel and older apps can read it.
+TIME_REASON_CHOICES = {**TIME_CODES, MILITARY_REASON: "Militärdienst · ohne Ferienabzug"}
 ABSENCE_TIME_CODES = {"F", "K", "U", "M", "H"}
 
 # Codes from exports and databases created before the simplified code system.
@@ -29,6 +31,18 @@ LEGACY_TIME_CODES = {
 def normalize_time_code(value) -> str:
     code = str(value or "").strip().upper()
     return LEGACY_TIME_CODES.get(code, code)
+
+
+def is_military_note(note) -> bool:
+    label = str(note or "").split(":", 1)[0].strip().casefold()
+    return label in {"militär", "militärdienst", "militaer", "militaerdienst"}
+
+
+def time_record_code(record: dict) -> str:
+    code = normalize_time_code(record.get("code"))
+    if code == MILITARY_REASON or (code == "F" and is_military_note(record.get("note"))):
+        return "M"
+    return code
 SALARY_AMOUNTS = [
     ("1", "1 · Lohn / Rente"),
     ("2-1", "2.1 · Verpflegung und Unterkunft"),
@@ -153,7 +167,7 @@ def effective_work_minutes(record: dict) -> int:
     another justified shortfall.
     """
     entered = worked_minutes(record)
-    code = normalize_time_code(record.get("code"))
+    code = time_record_code(record)
     if code in ABSENCE_TIME_CODES:
         return max(0, scheduled_work_minutes(record["day"]) - entered)
     return entered

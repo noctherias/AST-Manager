@@ -5,7 +5,8 @@ from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QWidget, QTabWidget, QScrollArea,
     QFormLayout, QDialogButtonBox, QCheckBox, QFrame, QComboBox)
 
-from .domain import (units, number, chf, KINDS, TIME_CODES, SALARY_AMOUNTS, SALARY_TEXT,
+from .domain import (units, number, chf, KINDS, TIME_REASON_CHOICES, MILITARY_REASON,
+                     is_military_note, SALARY_AMOUNTS, SALARY_TEXT,
                      SALARY_FLAGS, salary_totals, scheduled_work_minutes, worked_minutes)
 from .widgets import FormDialog, line, numeric, combo, day, day_value, label, button, guarded, Table, confirm, Disclosure
 
@@ -316,7 +317,11 @@ class TimeRecordDialog(FormDialog):
         if minimum_day:
             minimum = date.fromisoformat(minimum_day) if isinstance(minimum_day, str) else minimum_day
             self.fields["day"].setMinimumDate(QDate(minimum.year, minimum.month, minimum.day))
-        self.add("code", "Grund der Abweichung", combo([(title, code) for code, title in TIME_CODES.items()], r.get("code", "")))
+        reason = r.get("code", "")
+        if reason == "M" and is_military_note(r.get("note")):
+            reason = MILITARY_REASON
+        self.add("code", "Grund der Abweichung",
+                 combo([(title, code) for code, title in TIME_REASON_CHOICES.items()], reason))
         initial = worked_minutes(r) if row else scheduled_work_minutes(date.today())
         self.hours = numeric(initial / 60, " h")
         self.hours.setRange(0, 24)
@@ -327,7 +332,7 @@ class TimeRecordDialog(FormDialog):
                      "Bei Ferien, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit werden hier die Abwesenheitsstunden erfasst. "
                      "Regelzeit: Montag–Donnerstag 8.75 h, Freitag 8.25 h. "
                      "Für eine Stunde weniger vor einem Feiertag wählst du «Feiertag» und trägst 1.00 h ein. "
-                     "Bei «Andere begründete Minderzeit» ist eine kurze Bemerkung wie Vaterschaft oder Militär erforderlich.", "muted")
+                     "Wähle für Militärdienst den eigenen Grund. Bei «Andere begründete Minderzeit» ist eine kurze Bemerkung erforderlich.", "muted")
         hint.setWordWrap(True)
         self.form.addRow("", hint)
         if not row:
@@ -394,7 +399,8 @@ class BulkTimeDialog(FormDialog):
             self.weekdays.append(check)
         week_row.addStretch()
         self.form.addRow("Wochentage", week)
-        self.add("code", "Grund der Abweichung", combo([(title, code) for code, title in TIME_CODES.items()], ""))
+        self.add("code", "Grund der Abweichung",
+                 combo([(title, code) for code, title in TIME_REASON_CHOICES.items()], ""))
         self.regular = QCheckBox("Tages-Sollzeit automatisch einsetzen")
         self.regular.setChecked(True)
         self.form.addRow("", self.regular)
@@ -415,7 +421,7 @@ class BulkTimeDialog(FormDialog):
         hint = label("Wähle einen Zeitraum und die gewünschten Wochentage. Ohne Abweichungsgrund erfasst die Automatik normale Arbeit. "
                      "Mit Ferien, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit erfasst sie die vollständige "
                      "Abwesenheitszeit je ausgewähltem Tag. Für eine Teilabwesenheit die Automatik ausschalten und die Stunden eintragen. "
-                     "Bei «Andere begründete Minderzeit» bitte Vaterschaft, Militär oder den konkreten Grund unter Bemerkung nennen.", "muted")
+                     "Wähle für Militärdienst den eigenen Grund. Bei «Andere begründete Minderzeit» bitte den konkreten Grund angeben.", "muted")
         hint.setWordWrap(True)
         self.form.addRow("", hint)
         self.regular.toggled.connect(self._state)

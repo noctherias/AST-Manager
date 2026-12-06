@@ -8,7 +8,8 @@ from datetime import date, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from .domain import (KINDS, TIME_CODES, iso, invoice_state, normalize_time_code, period_balance,
+from .domain import (KINDS, TIME_CODES, MILITARY_REASON, is_military_note, time_record_code,
+                     iso, invoice_state, normalize_time_code, period_balance,
                      salary_totals, scheduled_work_minutes, worked_minutes)
 
 SCHEMA = """
@@ -381,16 +382,20 @@ class Database:
         if year is not None:
             sql += " AND day>=? AND day<=?"
             args.extend((f"{int(year):04d}-01-01", f"{int(year):04d}-12-31"))
-        return self.rows(sql + " ORDER BY day DESC,id DESC", args)
+        rows = self.rows(sql + " ORDER BY day DESC,id DESC", args)
+        return [{**row, "code": time_record_code(row)} for row in rows]
 
     def save_time_record(self, data, key=None):
         fields = ("employee_id", "day", "start_1", "end_1", "start_2", "end_2", "break_minutes",
                   "worked_minutes", "code", "rapport_number", "note")
         d = {name: data.get(name) for name in fields}
         d["day"] = iso(d["day"])
-        d["code"] = normalize_time_code(d.get("code"))
+        military = normalize_time_code(d.get("code")) == MILITARY_REASON
         d["rapport_number"] = str(d.get("rapport_number") or "").strip()
         d["note"] = str(d.get("note") or "").strip()
+        if military and not is_military_note(d["note"]):
+            d["note"] = f"Militärdienst: {d['note']}" if d["note"] else "Militärdienst"
+        d["code"] = time_record_code(d)
         d["break_minutes"] = int(d.get("break_minutes") or 0)
         valid_codes = set(TIME_CODES)
         if d["code"] not in valid_codes:

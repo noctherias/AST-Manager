@@ -18,7 +18,7 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 from .documents import resource_path
-from .domain import (effective_work_minutes, normalize_time_code, scheduled_work_minutes,
+from .domain import (effective_work_minutes, time_record_code, scheduled_work_minutes,
                      vacation_target, worked_minutes)
 
 
@@ -344,7 +344,7 @@ def _annual_calendar_cells(year: int, records_by_day: dict[date, dict],
                 continue
             current_day = date(year, month, day_number)
             record = records_by_day.get(current_day)
-            code = normalize_time_code(record.get("code")) if record else ""
+            code = time_record_code(record) if record else ""
             if start and current_day < start:
                 fill_id = fills["inactive"]
             elif current_day in holidays or code == "H":
@@ -594,7 +594,7 @@ def monthly_summary(records: list[dict], year: int, month: int) -> dict[str, int
         scheduled = scheduled_work_minutes(day)
         entered = worked_minutes(record)
         actual = effective_work_minutes(record)
-        code = normalize_time_code(record.get("code"))
+        code = time_record_code(record)
         if actual > scheduled:
             result["overtime"] += actual - scheduled
         if code == "F":
@@ -620,7 +620,7 @@ def _write_monthly_summary(xml: str, summary: dict[str, int]) -> str:
     for row, title, key, formula in rows:
         xml = _replace_formula_cell(xml, f"K{row}", f'"{title}"', title, "string")
         xml = _replace_formula_cell(xml, f"P{row}", formula, _decimal_hours(summary[key]))
-    xml = _replace_cell(xml, "K41", "Kürzel: F Ferien · K Krankheit · U Unfall · M andere begründete Minderzeit", "string")
+    xml = _replace_cell(xml, "K41", "Kürzel: F Ferien · K Krankheit · U Unfall · M begründete Minderzeit (z. B. Militär)", "string")
     xml = _replace_cell(xml, "K42", "H Feiertag (auch für verkürzte Arbeitstage)", "string")
     return xml
 
@@ -845,7 +845,7 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
             if not record:
                 continue
             xml = _replace_cell(xml, f"D{row}", _decimal_hours(worked_minutes(record)))
-            xml = _replace_cell(xml, f"J{row}", normalize_time_code(record.get("code")), "string")
+            xml = _replace_cell(xml, f"J{row}", time_record_code(record), "string")
             xml = _replace_cell(xml, f"O{row}", record.get("note", ""), "string")
         previous_sheet = MONTH_NAMES[month - 2] if month > 1 else None
         if previous_sheet:
@@ -867,7 +867,7 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
             current_day = date(year, month, day_number)
             record = by_day.get(current_day)
             target = 0 if current_day in holidays or (start and current_day < start) else scheduled_work_minutes(current_day)
-            if (record and normalize_time_code(record.get("code")) == "H"
+            if (record and time_record_code(record) == "H"
                     and worked_minutes(record) >= scheduled_work_minutes(current_day)):
                 target = 0
             actual = effective_work_minutes(record) if record else 0
