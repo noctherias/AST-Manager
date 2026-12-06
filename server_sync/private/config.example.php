@@ -7,4 +7,7 @@ return [
     'user' => 'DATABASE_USER',
     'password' => 'DATABASE_PASSWORD',
     'login_key' => 'REPLACE_WITH_64_RANDOM_HEX_CHARACTERS',
+    // Disabled until a test workspace and the authorized accounts are defined.
+    'shared_data_workspace' => '',
+    'shared_data_users' => [],
 ];

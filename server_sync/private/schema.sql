@@ -28,3 +28,40 @@ CREATE TABLE IF NOT EXISTS ast_sync_login_limits (
     attempts INT UNSIGNED NOT NULL,
     INDEX (window_start)
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ast_trial_cursor (
+    id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+    revision BIGINT UNSIGNED NOT NULL DEFAULT 0
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO ast_trial_cursor(id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS ast_trial_days (
+    person VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    work_day DATE NOT NULL,
+    minutes SMALLINT UNSIGNED NOT NULL,
+    revision BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (person, work_day)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ast_trial_changes (
+    revision BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+    operation CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    actor BIGINT UNSIGNED NOT NULL,
+    request_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    person VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    work_day DATE NOT NULL,
+    minutes SMALLINT UNSIGNED NOT NULL,
+    changed_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    UNIQUE (actor, operation),
+    FOREIGN KEY (actor) REFERENCES ast_sync_users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ast_sync_dataset (
+    id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+    revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+    payload MEDIUMTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO ast_sync_dataset(id) VALUES (1);

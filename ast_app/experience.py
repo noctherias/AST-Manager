@@ -843,6 +843,11 @@ class Settings(SettingsPage):
         from .central_sync_ui import CentralSyncSettings
         self.central_sync_settings = CentralSyncSettings(db)
         self.tabs.addTab(self.central_sync_settings, "Zentraler Server")
+        from .shared_data_ui import SharedDataPage
+        self.shared_data = SharedDataPage(db)
+        self.tabs.addTab(self.shared_data, "Gemeinsamer Datenstand")
+        from .trial_sync_ui import TrialSyncPage
+        self.tabs.addTab(TrialSyncPage(db), "Synchronisation testen")
         self.company_status = label("Firmendaten werden beim Verlassen eines Feldes gespeichert.", "muted")
         company.layout().insertWidget(0, self.company_status)
         self.refresh()

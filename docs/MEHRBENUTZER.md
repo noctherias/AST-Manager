@@ -26,7 +26,9 @@ Der externe Betrieb berührt die Auftragsbearbeitung von Personal- und Lohndaten
 
 Eine Abnahme erfordert unter anderem mindestens drei separate Desktop-Instanzen mit synthetischen Daten auf der vorgesehenen Testumgebung. Für mindestens 100 Speicherungen wird vom Klick bis zur sichtbaren Aktualisierung auf beiden Empfängern gemessen. Pro Vorgang zählt die langsamere Anzeige. Auszuweisen sind Mittelwert, Median, P95, P99, Maximum, Fehler, Überschreitungen und erkannte Konflikte. Zusätzlich müssen Unterbruch, Wiederholung nach unklarer Serverantwort, Sitzungswiderruf, falsche Rechte, veralteter Cache und Wiederherstellung getestet werden. Für zentrale Backups sind regelmässige geschützte Datenbankkopien sowie ein praktisch überprüfter Restore in eine getrennte Testdatenbank vorgesehen.
 
-Diese Abnahme ist offen. Das Paket unter `server_sync` bietet die Installation
-per SSH, die Anmeldung und den Statusabruf. Der Desktop prüft den Zugang unter
-**Einstellungen → Zentraler Server**. Zentraler Datenimport, laufender
-Desktop-Abgleich und zentrale Sicherung sind noch nicht implementiert.
+Diese Abnahme ist offen. Unter `server_sync` liegt ein Pilot für den automatischen
+Abgleich synthetischer Arbeitszeitbuchungen. Der Desktop prüft die Anmeldung
+unter **Zentraler Server** und zeigt den laufenden Abgleich unter
+**Synchronisation testen**. Dieser Test ist von lokalen und produktiven
+Verwaltungsdaten getrennt. Produktiver Datenimport, Abgleich der bestehenden
+Module und zentrale Sicherung sind offen.

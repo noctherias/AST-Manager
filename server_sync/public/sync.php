@@ -8,7 +8,9 @@ header('X-Content-Type-Options: nosniff');
 function respond(int $status, array $data): never
 {
     http_response_code($status);
-    echo json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    $body = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    header('Content-Length: ' . strlen($body));
+    echo $body;
     exit;
 }
 
@@ -83,7 +85,7 @@ try {
     }
     $hash = hash('sha256', $matches[1]);
     $session = $db->prepare(
-        'SELECT u.email, u.role FROM ast_sync_sessions s JOIN ast_sync_users u ON u.id = s.user_id
+        'SELECT u.id, u.email, u.role FROM ast_sync_sessions s JOIN ast_sync_users u ON u.id = s.user_id
          WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP() AND u.active = 1'
     );
     $session->execute([$hash]);
@@ -93,6 +95,7 @@ try {
     }
     if ($action === 'status' && $method === 'GET') {
         $state = $db->query('SELECT revision, initialized FROM ast_sync_state WHERE id = 1')->fetch();
+        unset($user['id']);
         respond(200, ['protocol' => 1, 'schema' => 1, 'revision' => (int) $state['revision'],
             'initialized' => (bool) $state['initialized'], 'user' => $user]);
     }
@@ -100,7 +103,22 @@ try {
         $db->prepare('DELETE FROM ast_sync_sessions WHERE token_hash = ?')->execute([$hash]);
         respond(200, ['ok' => true]);
     }
+    if ($action === 'trial-changes' && $method === 'GET') {
+        require dirname(__DIR__) . '/private/trial.php';
+        trial_changes($db);
+    }
+    if ($action === 'trial-save' && $method === 'POST') {
+        require dirname(__DIR__) . '/private/trial.php';
+        trial_save($db, (int) $user['id']);
+    }
+    if (in_array($action, ['data-head', 'data-read', 'data-write'], true)) {
+        require dirname(__DIR__) . '/private/shared_data.php';
+        shared_data($db, $config, $user, $action, $method);
+    }
     respond(404, ['error' => 'Unbekannte Funktion.']);
 } catch (Throwable $error) {
+    if (isset($db) && $db->inTransaction()) {
+        $db->rollBack();
+    }
     respond(503, ['error' => 'Der Synchronisationsdienst ist vorübergehend nicht verfügbar.']);
 }

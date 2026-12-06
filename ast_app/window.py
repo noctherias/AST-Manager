@@ -133,6 +133,10 @@ class MainWindow(QMainWindow):
         self.pages = [Start(db, self), Invoices(db), Team(db, self), Salaries(db),
                       Settings(db, self.updates, self.set_watermark_enabled), Reminders(db, self), ReferencesPage(db),
                       ApplicationsPage(db), PayrollPage(db), HelpPage()]
+        shared_data = self.pages[4].shared_data
+        shared_data.setEnabled(not demo)
+        shared_data.presence.connect(self.storage_label.setText)
+        shared_data.updated.connect(self.refresh_shared_data)
         for page in self.pages:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
@@ -235,10 +239,15 @@ class MainWindow(QMainWindow):
         self.navigate(4)
         self.pages[4].open_team(employee_id=employee_id, create=create)
 
+    def refresh_shared_data(self):
+        index = self.stack.currentIndex()
+        self.pages[index].refresh()
+
     def prepare_shutdown(self):
         if self._closing: return
         self._closing = True
         self.pages[4].central_sync_settings.stop()
+        self.pages[4].shared_data.stop()
         self.pages[4].persist_company()
         for field in self.pages[4].company_fields.values():
             field.editingFinished.disconnect(self.pages[4].persist_company)
