@@ -6,14 +6,14 @@ from datetime import date
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFrame, QStackedWidget,
                               QMenu, QButtonGroup, QDialog, QHeaderView, QMessageBox, QFileDialog,
-                              QTabWidget, QPlainTextEdit, QCheckBox)
+                              QTabWidget, QPlainTextEdit, QCheckBox, QApplication)
 from .widgets import Page, Table, Metric, Disclosure, label, button, combo, line, selection_bar, guarded, confirm
 from .pages import Receivables, SettingsPage, SalaryPage, save_path, PdfPreview
 from .dialogs import EmployeeDialog, InvoiceDialog, TimeRecordDialog, BulkTimeDialog, ManualReminderDialog
 from .domain import (TIME_CODES, is_military_note, chf, number, display_date, effective_work_minutes,
-                     report_time_record, target_work_minutes, time_balance_delta, worked_minutes, vacation_target)
-from .documents import report_pdf
-from .timesheet_excel import export_timesheet, monthly_summary
+                     report_time_record, target_work_minutes, time_balance_delta, worked_minutes)
+from .timesheet_excel import export_timesheet
+from .timesheet_pdf import export_timesheet_pdf
 from .excel_import import import_timesheet
 from .excel_trust import ensure_excel_trusted_folder, unblock_excel_file
 from .reminders import (REMINDER_LEVELS, DEFAULT_REMINDER_TEXTS, PLACEHOLDERS, PLACEHOLDER_INFO,
@@ -664,34 +664,12 @@ class TimeWorkspace(Page):
                          "pdf", "timesheets_pdf", folders)
         if not path:
             return
-        weekdays = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
-        rows = []
-        for source in self.current_records:
-            record = report_time_record(source)
-            day_value = date.fromisoformat(record["day"])
-            entered = worked_minutes(record)
-            worked = effective_work_minutes(record)
-            scheduled = target_work_minutes(record)
-            rows.append([
-                display_date(record["day"]), weekdays[day_value.weekday()],
-                f"{entered / 60:.2f} h", f"{worked / 60:.2f} h", f"{scheduled / 60:.2f} h",
-                self._difference(time_balance_delta(record)),
-                self._reason(record), record.get("rapport_number", ""), record["note"],
-            ])
-        totals = {key: 0 for key in ("worked", "overtime", "vacation", "sick", "accident", "other", "overtime_taken", "holiday")}
-        for month in range(1, 13):
-            for key, value in monthly_summary(self.current_records, year, month).items():
-                totals[key] += value
-        hours = lambda value: f"{value / 60:.2f} h"
-        summary = (f"Gearbeitet {hours(totals['worked'])} · Überstunden {hours(totals['overtime'])} · "
-                   f"Ferien {hours(totals['vacation'])} · Überzeit bezogen {hours(totals['overtime_taken'])} · "
-                   f"Krankheit {hours(totals['sick'])} · Unfall {hours(totals['accident'])} · "
-                   f"Übrige Minderzeit {hours(totals['other'])} · "
-                   f"Ferien-Soll {vacation_target(self.employee, year, self.employment_start()) / 100:.2f} h")
-        name = f"{self.employee['first_name']} {self.employee['last_name']}"
-        result = report_pdf(path, "Stundennachweis · " + name, f"Kalenderjahr {year}",
-                            ["Datum", "Wochentag", "Eingabe", "IST", "SOLL", "Saldo +/−", "Grund", "Rapportnr.", "Bemerkung"],
-                            rows, summary, [54, 54, 42, 42, 42, 48, 96, 72, 242])
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            result = export_timesheet_pdf(path, self.employee, year, self.current_records,
+                                          self.db.settings().get("company", ""), self.employment_start())
+        finally:
+            QApplication.restoreOverrideCursor()
         PdfPreview(self, result).exec()
 
     @guarded

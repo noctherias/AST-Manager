@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt, QLocale, QCoreApplication, QDeadlineTimer, QEvent, QDate, QSettings
@@ -22,7 +24,7 @@ from ast_app.experience import TimeWorkspace, timesheet_filename
 from ast_app.dialogs import (EmployeeDialog, CustomerDialog, InvoiceDialog, EntryDialog, PeriodDialog,
                              SalaryDialog, PaymentDialog, TimeRecordDialog, BulkTimeDialog, ManualReminderDialog)
 from ast_app.theme import apply_theme
-from ast_app.documents import salary_pdf
+from ast_app.documents import report_pdf, salary_pdf
 from ast_app.pages import PdfPreview
 from ast_app.widgets import Table, confirm, numeric, day
 from ast_app.export_paths import setting_key
@@ -205,9 +207,14 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(workspace.employee)
         excel_path = Path(self.temp.name) / "Stundennachweis.xlsm"
         pdf_path = Path(self.temp.name) / "Stundennachweis.pdf"
+        def print_sheets(workbook, folder):
+            self.assertTrue(workbook.is_file())
+            return [report_pdf(folder / "page.pdf", "Excel-Druck", "Test", ["Tag"], [["Montag"]], "")]
+
         with (patch("ast_app.experience.save_path", side_effect=[str(excel_path), str(pdf_path)]),
               patch("ast_app.experience.ensure_excel_trusted_folder", return_value=None) as trusted,
               patch("ast_app.experience.QMessageBox.information"),
+              patch("ast_app.timesheet_pdf._print_excel_sheets", side_effect=print_sheets),
               patch("ast_app.experience.PdfPreview.exec", return_value=QDialog.DialogCode.Accepted)):
             workspace.export_excel()
             workspace.export_pdf()
@@ -216,7 +223,7 @@ class UiTests(unittest.TestCase):
         self.assertGreater(pdf_path.stat().st_size, 1000)
         trusted.assert_called_once_with(excel_path.parent)
 
-    def test_timesheet_and_pdf_agree_on_sickness_and_legacy_overtime(self):
+    def test_timesheet_pdf_uses_the_excel_workbook_with_the_displayed_values(self):
         employee = self.db.employees()[0]
         self.db.save_time_records([
             {"employee_id": employee["id"], "day": "2026-09-07", "worked_minutes": 240, "code": "K"},
@@ -227,19 +234,29 @@ class UiTests(unittest.TestCase):
         page.show_person(employee["id"])
         page.year.setCurrentIndex(page.year.findData(2026))
         page.use_hired.setChecked(False)
-        with (patch("ast_app.experience.save_path", return_value="test.pdf"),
-              patch("ast_app.experience.report_pdf") as report,
+        pdf_path = Path(self.temp.name) / "layout.pdf"
+
+        def print_sheets(workbook, folder):
+            with ZipFile(workbook) as archive:
+                september = ET.fromstring(archive.read("xl/worksheets/sheet14.xml"))
+            for ref, value in {"D10": "4", "M10": "0", "D11": "2", "M11": "-2"}.items():
+                self.assertEqual(september.findtext(f".//{{*}}c[@r='{ref}']/{{*}}v"), value)
+            self.assertEqual(september.findtext(".//{*}c[@r='J11']/{*}is/{*}t"), "Z")
+            return [report_pdf(folder / "page.pdf", "September", "Test", ["Grund"], [["Krankheit"]], "")]
+
+        with (patch("ast_app.experience.save_path", return_value=str(pdf_path)),
+              patch("ast_app.timesheet_pdf._print_excel_sheets", side_effect=print_sheets) as print_job,
               patch("ast_app.experience.PdfPreview")):
             page.export_pdf()
-        pdf_rows = {row[0]: row[2:7] for row in report.call_args.args[4]}
+        print_job.assert_called_once()
+        self.assertTrue(pdf_path.is_file())
         table_rows = {
             page.table.item(row, 0).text(): [page.table.item(row, col).text() for col in range(2, 7)]
             for row in range(page.table.rowCount())
         }
         for workday, delta, reason in (("07.09.2026", "+0.00 h", "Krankheit · 4.00 h"),
                                        ("08.09.2026", "−2.00 h", "Überzeit bezogen")):
-            self.assertEqual(pdf_rows[workday], table_rows[workday])
-            self.assertEqual(pdf_rows[workday][-2:], [delta, reason])
+            self.assertEqual(table_rows[workday][-2:], [delta, reason])
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
