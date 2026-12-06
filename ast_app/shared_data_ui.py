@@ -1,4 +1,5 @@
 """Opt-in desktop synchronization for an authorized central workspace."""
+import re
 import sqlite3
 from datetime import datetime
 
@@ -7,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QFormLayout, QLineEdit, QMessageBox,
 
 from .central_sync import CentralSyncClient, CentralSyncConflict, CentralSyncError, CentralSyncSessionExpired
 from .database import Database
+from .secrets import protect_secret, unprotect_secret
 from .shared_data import apply_remote, synchronize
 from .widgets import button, label, line
 
@@ -15,18 +17,19 @@ class SharedDataJob(QThread):
     completed = Signal(object, object)
     failed = Signal(object)
 
-    def __init__(self, owner, client, token, email="", password="", initialize=False):
+    def __init__(self, owner, client, token, email="", password="", device_key="", initialize=False):
         super().__init__(owner)
         self.path = owner.db.path
         self.client, self.token = client, token
         self.email, self.password, self.initialize = email, password, initialize
+        self.device_key = device_key
 
     def run(self):
         db = None
         updates = []
         try:
             if not self.token:
-                self.token = self.client.login(self.email, self.password)
+                self.token = self.client.login(self.email, self.password, device_key=self.device_key)
             db = Database(self.path)
             revision, pulled = synchronize(
                 db, self.client, self.token, initialize=self.initialize,
@@ -67,7 +70,16 @@ class SharedDataPage(QWidget):
         self.email = line(settings.get("central_data_email", ""))
         self.password = line()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
-        for title, field in (("HTTPS-Serveradresse", self.address), ("E-Mail", self.email), ("Kennwort", self.password)):
+        self.device_key = line(placeholder="Aus «PC freigeben» kopieren")
+        self.device_key.setEchoMode(QLineEdit.EchoMode.Password)
+        try:
+            if settings.get("central_data_device_address") == self.address.text():
+                self.device_key.setText(unprotect_secret(settings.get("central_data_device_key", "")))
+        except (OSError, ValueError):
+            pass
+        self.address.textEdited.connect(self.device_key.clear)
+        for title, field in (("HTTPS-Serveradresse", self.address), ("E-Mail", self.email),
+                             ("Kennwort", self.password), ("Geräteschlüssel", self.device_key)):
             form.addRow(title, field)
         layout.addLayout(form)
         self.connect_button = button("Anmelden und automatisch abgleichen", lambda: self.connect_data(False), True)
@@ -87,6 +99,9 @@ class SharedDataPage(QWidget):
         try:
             client = CentralSyncClient(self.address.text())
             email, password = self.email.text().strip(), self.password.text()
+            device_key = self.device_key.text().strip().lower()
+            if device_key and not re.fullmatch(r"[a-f0-9]{64}", device_key):
+                raise CentralSyncError("Bitte den vollständigen Geräteschlüssel kopieren.")
             if not email or not password:
                 raise CentralSyncError("Bitte E-Mail und Kennwort eingeben.")
             if self.db.settings().get("web_sync_enabled") == "1":
@@ -104,7 +119,7 @@ class SharedDataPage(QWidget):
         self.db.save_settings({"central_data_address": self.address.text(), "central_data_email": email})
         self.password.clear()
         self.status.setText("Verbindung wird geprüft …")
-        self.start_job(email=email, password=password, initialize=initialize)
+        self.start_job(email=email, password=password, device_key=device_key, initialize=initialize)
 
     def poll(self):
         if self.token and self.job is None and QApplication.activeModalWidget() is None:
@@ -112,6 +127,8 @@ class SharedDataPage(QWidget):
 
     def start_job(self, **options):
         self.job = SharedDataJob(self, self.client, self.token, **options)
+        self.address.setEnabled(False)
+        self.device_key.setEnabled(False)
         self.connect_button.setEnabled(False)
         self.initialize_button.setEnabled(False)
         self.disconnect_button.setEnabled(False)
@@ -123,6 +140,13 @@ class SharedDataPage(QWidget):
     def completed(self, result, pending):
         token, revision = result
         self.token = token
+        if self.job.device_key:
+            try:
+                protected = protect_secret(self.job.device_key)
+                self.db.save_settings({"central_data_device_address": self.address.text().strip(),
+                                       "central_data_device_key": protected})
+            except OSError:
+                pass
         if pending is not None:
             if QApplication.activeModalWidget() is not None:
                 self.timer.start()
@@ -151,6 +175,8 @@ class SharedDataPage(QWidget):
     def finish(self):
         self.job.deleteLater()
         self.job = None
+        self.address.setEnabled(True)
+        self.device_key.setEnabled(True)
         self.connect_button.setEnabled(True)
         self.initialize_button.setEnabled(True)
         self.disconnect_button.setEnabled(True)

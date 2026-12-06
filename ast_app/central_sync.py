@@ -55,6 +55,8 @@ class CentralSyncClient:
                 raise CentralSyncConflict("Dieser Tag wurde inzwischen geändert.") from error
             if error.code == 401:
                 raise CentralSyncSessionExpired("Anmeldung fehlgeschlagen oder Sitzung abgelaufen.") from error
+            if error.code == 403 and action == "login":
+                raise CentralSyncError("Anmeldung abgelehnt. Bitte Geräteschlüssel und HTTPS-Adresse prüfen.") from error
             messages = {403: "Dieser Zugang ist für die Funktion nicht freigeschaltet.",
                         413: "Der gemeinsame Datenstand ist zu gross.",
                         429: "Zu viele Anmeldeversuche. Bitte später erneut versuchen."}
@@ -76,8 +78,11 @@ class CentralSyncClient:
             except CentralSyncError:
                 pass  # A session expires on the server even if logout is interrupted.
 
-    def login(self, email, password):
-        session = self.request("login", login={"email": email, "password": password}, post=True)
+    def login(self, email, password, *, device_key=""):
+        login = {"email": email, "password": password}
+        if device_key:
+            login["device_key"] = device_key
+        session = self.request("login", login=login, post=True)
         token = session.get("token")
         if not isinstance(token, str) or len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
             raise CentralSyncError("Ungültige Serveranmeldung.")

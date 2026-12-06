@@ -72,7 +72,7 @@ def main():
         window = MainWindow(db, args.demo)
         if sync_preview:
             window.setWindowTitle("AST Verwaltung · Synchronisation-Testversion")
-            window.version_label.setText("Synchronisation-Testversion 2")
+            window.version_label.setText("Synchronisation-Testversion 3")
         window.exception_bridge = exception_bridge
         if args.smoke_test:
             if sync_preview and not args.demo and not window.pages[4].shared_data.isEnabled():

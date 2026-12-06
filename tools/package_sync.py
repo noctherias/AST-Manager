@@ -18,6 +18,7 @@ SERVER_FILES = (
     "public/.user.ini",
     "public/sync.php",
 )
+NODE_FILES = ("README.md", "package.json", "server.mjs", "store.mjs")
 LAUNCHER = r"""@echo off
 cd /d "%~dp0"
 start "" "%~dp0AST-Verwaltung.exe" --data-dir "%LOCALAPPDATA%\AST-Sync-Vorschau-%~1"
@@ -28,15 +29,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--windows", type=Path, help="local PyInstaller onedir build")
+    parser.add_argument("--node", action="store_true", help="package the Node.js server")
     args = parser.parse_args()
     if args.windows and not (args.windows / "AST-Verwaltung.exe").is_file():
         parser.error("Windows build not found")
     args.output.mkdir(parents=True, exist_ok=True)
 
-    server = args.output / "AST-Infomaniak-Sync.zip"
-    with ZipFile(server, "w", ZIP_DEFLATED) as archive:
-        for name in SERVER_FILES:
-            archive.write(ROOT / "server_sync" / name, PurePosixPath("server_sync", name))
+    if args.node:
+        server = args.output / "AST-Infomaniak-Node-Sync.zip"
+        with ZipFile(server, "w", ZIP_DEFLATED) as archive:
+            for name in NODE_FILES:
+                archive.write(ROOT / "sync_node" / name, name)
+    else:
+        server = args.output / "AST-Infomaniak-Sync.zip"
+        with ZipFile(server, "w", ZIP_DEFLATED) as archive:
+            for name in SERVER_FILES:
+                archive.write(ROOT / "server_sync" / name, PurePosixPath("server_sync", name))
     packages = [server]
 
     if args.windows:
