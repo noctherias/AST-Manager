@@ -41,7 +41,8 @@ class TimesheetExcelTests(unittest.TestCase):
             {"day": "2026-01-06", "worked_minutes": 525, "code": "M", "note": "Militärdienst"},
             {"day": "2026-01-07", "worked_minutes": 240, "code": "K"},
             {"day": "2026-01-08", "worked_minutes": 525, "code": "Z"},
-            {"day": "2026-03-02", "worked_minutes": 525, "code": ""},
+            {"day": "2026-01-09", "worked_minutes": 615, "code": ""},
+            {"day": "2026-03-02", "worked_minutes": 705, "code": ""},
         ]
         records.extend(
             {"day": f"2026-02-{day:02}", "worked_minutes": 495 if weekday == 4 else 525, "code": "F"}
@@ -52,24 +53,25 @@ class TimesheetExcelTests(unittest.TestCase):
             export_timesheet(target, employee, 2026, records, "AST Elektro AG")
             with zipfile.ZipFile(target) as exported:
                 for sheet_number, previous, balance in (
-                    (6, "'Jahresübersicht'!$AL$44", 155.50),
-                    (7, "'Januar'!P43", -17.50),
-                    (8, "'Februar'!P43", -17.50),
-                    (17, "'November'!P43", -17.50),
+                    (6, "'Jahresübersicht'!$AL$44", 157.50),
+                    (7, "'Januar'!P43", -15.50),
+                    (8, "'Februar'!P43", -12.50),
+                    (17, "'November'!P43", -12.50),
                 ):
                     sheet = ET.fromstring(exported.read(f"xl/worksheets/sheet{sheet_number}.xml"))
                     self.assertEqual(cell(sheet, "P43").findtext("x:f", namespaces=NS),
-                                     f"ROUND({previous}-P37-P41,2)")
+                                     f"ROUND({previous}-P39+P38,12)")
                     self.assertEqual(float(cell(sheet, "P43").findtext("x:v", namespaces=NS)), balance)
                 annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
                 self.assertEqual(cell(annual, "A46").findtext("x:is/x:t", namespaces=NS),
                                  "H = Feiertag / verkürzter Tag (h)")
                 self.assertIsNone(annual.find(".//x:row[@r='45']", NS).get("hidden"))
                 self.assertEqual(cell(annual, "E45").findtext("x:f", namespaces=NS), "'Februar'!P43")
-                self.assertEqual(cell(annual, "AL45").findtext("x:f", namespaces=NS), "ROUND(AL44-AL38-AL47,2)")
+                self.assertEqual(cell(annual, "AL45").findtext("x:f", namespaces=NS), "ROUND(AL44-AL40+AL39,12)")
                 self.assertIsNone(annual.find(".//x:row[@r='47']", NS).get("hidden"))
-                totals = {"AL36": 13.5, "AL38": 181.75, "AL39": 4, "AL41": 8.75,
-                          "AL44": 173, "AL45": -17.50, "AL47": 8.75}
+                totals = {"AL36": 26.75, "AL37": 5, "AL38": 8.75, "AL39": -3.75,
+                          "AL40": 181.75, "AL41": 4, "AL44": 173, "AL45": -12.50, "AL47": 8.75,
+                          "B39": -6.75, "H39": 3}
                 for address, value in totals.items():
                     self.assertEqual(float(cell(annual, address).findtext("x:v", namespaces=NS)), value)
 
@@ -89,8 +91,8 @@ class TimesheetExcelTests(unittest.TestCase):
                 january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
                 annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
                 self.assertEqual(cell(january, "J8").findtext("x:is/x:t", namespaces=NS), "M")
-                self.assertEqual(float(cell(january, "P37").findtext("x:v", namespaces=NS)), 8.75)
-                self.assertEqual(float(cell(annual, "AL38").findtext("x:v", namespaces=NS)), 8.75)
+                self.assertEqual(float(cell(january, "P39").findtext("x:v", namespaces=NS)), 8.75)
+                self.assertEqual(float(cell(annual, "AL40").findtext("x:v", namespaces=NS)), 8.75)
 
     def test_original_package_and_macros_survive_exact_cell_export(self):
         template = Path("templates/Zeiterfassung_Vorlage.xlsm")
@@ -117,7 +119,7 @@ class TimesheetExcelTests(unittest.TestCase):
                 for sheet_name in [f"xl/worksheets/sheet{number}.xml" for number in range(6, 18)]:
                     removed_formulas = (source.read(sheet_name).count(b"<f")
                                         - exported.read(sheet_name).count(b"<f"))
-                    self.assertIn(removed_formulas, {13, 14, 15})
+                    self.assertIn(removed_formulas, {11, 12, 13})
                 january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
                 self.assertAlmostEqual(float(cell(january, "D8").find("x:v", NS).text), 8.75)
                 self.assertEqual(cell(january, "D3").find("x:is/x:t", NS).text, "Arbeitszeit (h)")
@@ -125,24 +127,24 @@ class TimesheetExcelTests(unittest.TestCase):
                 self.assertEqual(cell(january, "J9").find("x:is/x:t", NS).text, "F")
                 self.assertEqual(cell(january, "J3").find("x:is/x:t", NS).text, "Grund")
                 self.assertEqual(cell(january, "O8").find("x:is/x:t", NS).text, "Baustelle Zürich")
-                expected_summary = {"P36": 1.75, "P37": 8.75, "P38": 3.75,
-                                    "P39": 5.0, "P40": 0.75}
+                expected_summary = {"P36": 1.75, "P37": 0, "P38": 1.75, "P39": 8.75,
+                                    "P40": 3.75, "P41": 5.0, "P42": 0.75, "P43": 166}
                 for reference, expected in expected_summary.items():
                     self.assertAlmostEqual(float(cell(january, reference).find("x:v", NS).text), expected)
                     self.assertIsNotNone(cell(january, reference).find("x:f", NS))
                 self.assertEqual(cell(january, "K36").find("x:v", NS).text,
-                                 "Überstunden geleistet · automatisch (h)")
+                                 "Überstunden erarbeitet (h)")
                 styles = ET.fromstring(exported.read("xl/styles.xml"))
                 self.assertIsNone(cell(january, "J36").find("x:f", NS))
                 self.assertIsNone(cell(january, "J37").find("x:f", NS))
-                self.assertEqual(cell(january, "K39").find("x:v", NS).text,
+                self.assertEqual(cell(january, "K41").find("x:v", NS).text,
                                  "Unfall · U (h)")
-                self.assertIn("Überzeit bezogen · Z", cell(january, "K41").findtext("x:v", namespaces=NS))
-                self.assertIn("Tatsächlich gearbeitet", cell(january, "K42").findtext("x:v", namespaces=NS))
-                self.assertIn("Tag · H", cell(january, "K44").findtext("x:v", namespaces=NS))
+                self.assertIn("Überzeit bezogen · Z", cell(january, "K37").findtext("x:v", namespaces=NS))
+                self.assertIn("Tatsächlich gearbeitet", cell(january, "K44").findtext("x:v", namespaces=NS))
+                self.assertIn("Tag · H", cell(january, "K45").findtext("x:v", namespaces=NS))
                 expected_colours = {
-                    36: "FFDDF3E4", 37: "FFDCEEFF", 38: "FFFFF2CC",
-                    39: "FFF7D6D6", 40: "FFFCE4D6",
+                    36: "FFDDF3E4", 37: "FFE4DFEC", 38: "FFE9EEF2", 39: "FFDCEEFF",
+                    40: "FFFFF2CC", 41: "FFF7D6D6", 42: "FFFCE4D6",
                 }
                 for row, expected_colour in expected_colours.items():
                     self.assertEqual(fill_rgb(styles, january, f"K{row}"), expected_colour)
@@ -191,7 +193,7 @@ class TimesheetExcelTests(unittest.TestCase):
                 self.assertEqual(number_format_id(styles, annual, "AA33"), "176")
                 self.assertEqual(number_format_id(styles, annual, "Z37"), "176")
                 self.assertEqual(cell(annual, "A37").find("x:is/x:t", NS).text,
-                                 "Überstunden · automatisch (h)")
+                                 "Überstunden erarbeitet (h)")
                 self.assertEqual(cell(annual, "B37").find("x:f", NS).text, "Januar!P36")
                 self.assertAlmostEqual(float(cell(annual, "B35").find("x:v", NS).text),
                                        monthly_target_minutes(2026, 1) / 60)
@@ -199,14 +201,15 @@ class TimesheetExcelTests(unittest.TestCase):
                 self.assertEqual(cell(annual, "AL35").find("x:f", NS).get("t"), "shared")
                 self.assertEqual(cell(annual, "AL35").find("x:f", NS).get("ref"), "AL35:AL50")
                 self.assertIn('Januar!J4:J34="F"', cell(annual, "B43").find("x:f", NS).text)
-                annual_colours = {row + 1: colour for row, colour in expected_colours.items()}
+                annual_colours = {annual_row: expected_colours[monthly_row]
+                                  for monthly_row, annual_row in zip(range(36, 43), (37, 38, 39, 40, 41, 42, 47))}
                 for row, expected_colour in annual_colours.items():
                     self.assertEqual(fill_rgb(styles, annual, f"A{row}"), expected_colour)
                     self.assertEqual(fill_rgb(styles, annual, f"B{row}"), expected_colour)
                     self.assertEqual(fill_rgb(styles, annual, f"AL{row}"), expected_colour)
-                self.assertEqual(cell(annual, "A40").find("x:is/x:t", NS).text,
+                self.assertEqual(cell(annual, "A42").find("x:is/x:t", NS).text,
                                  "U = Unfall (h)")
-                self.assertEqual(cell(annual, "B40").find("x:f", NS).text, "Januar!P39")
+                self.assertEqual(cell(annual, "B42").find("x:f", NS).text, "Januar!P41")
                 self.assertIsNone(annual.find(".//x:row[@r='42']", NS).get("hidden"))
                 self.assertEqual(annual.find(".//x:row[@r='43']", NS).get("hidden"), "1")
                 self.assertIsNone(annual.find(".//x:row[@r='44']", NS).get("hidden"))
@@ -271,8 +274,8 @@ class TimesheetExcelTests(unittest.TestCase):
         self.assertEqual(cell(january, "J16").findtext("x:is/x:t", namespaces=NS), "K")
         self.assertIsNone(cell(january, "J11").findtext("x:is/x:t", namespaces=NS))
         for sheet, values in (
-            (january, {"D12": 2, "K12": 6.25, "P38": 4, "P40": 0, "P41": 4.5, "P43": 168.5}),
-            (annual, {"AL39": 4, "AL47": 4.5, "AL45": 168.5}),
+            (january, {"D12": 2, "K12": 6.25, "P40": 4, "P42": 0, "P37": 4.5, "P43": 168.5}),
+            (annual, {"AL41": 4, "AL38": 4.5, "AL45": 168.5}),
         ):
             for ref, value in values.items():
                 self.assertEqual(float(cell(sheet, ref).findtext("x:v", namespaces=NS)), value)
@@ -290,14 +293,14 @@ class TimesheetExcelTests(unittest.TestCase):
             with zipfile.ZipFile(target) as exported:
                 october = ET.fromstring(exported.read("xl/worksheets/sheet15.xml"))
                 annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
-                self.assertAlmostEqual(float(cell(october, "P38").find("x:v", NS).text), 4.0)
-                self.assertEqual(cell(october, "P38").find("x:f", NS).text,
+                self.assertAlmostEqual(float(cell(october, "P40").find("x:v", NS).text), 4.0)
+                self.assertEqual(cell(october, "P40").find("x:f", NS).text,
                                  'SUMIF(J4:J34,"K",D4:D34)')
                 self.assertAlmostEqual(float(cell(october, "K11").find("x:v", NS).text), 8.75)
                 self.assertAlmostEqual(float(cell(october, "K12").find("x:v", NS).text), 4.75)
                 self.assertAlmostEqual(float(cell(october, "M12").find("x:v", NS).text), -4.0)
-                self.assertAlmostEqual(float(cell(annual, "AC39").find("x:v", NS).text), 4.0)
-                self.assertAlmostEqual(float(cell(annual, "AL39").find("x:v", NS).text), 4.0)
+                self.assertAlmostEqual(float(cell(annual, "AC41").find("x:v", NS).text), 4.0)
+                self.assertAlmostEqual(float(cell(annual, "AL41").find("x:v", NS).text), 4.0)
                 package = b"\n".join(exported.read(name) for name in exported.namelist()
                                      if name.endswith((".xml", ".rels")))
                 for marker in (b"#REF!", b"#VALUE!", b"#N/A"):
