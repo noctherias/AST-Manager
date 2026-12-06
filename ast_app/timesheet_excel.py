@@ -361,11 +361,11 @@ def _annual_calendar_cells(year: int, records_by_day: dict[date, dict],
     return result
 
 
-def _ignore_unrecorded_day_formulas(xml: str) -> str:
-    """Keep every unrecorded calendar day out of the running balance."""
+def _daily_balance_formulas(xml: str) -> str:
+    """Keep unrecorded days and sickness out of the running balance."""
     for row in range(4, 35):
         formula = (f'IF(AND(D{row}="",E{row}="",F{row}="",G{row}="",J{row}=""),0,'
-                   f'IF(A{row}="",0,ROUND(K{row}-L{row},14)))')
+                   f'IF(OR(A{row}="",J{row}="K"),0,ROUND(K{row}-L{row},14)))')
         xml = _replace_formula_cell(xml, f"M{row}", formula, 0)
     return xml
 
@@ -865,7 +865,7 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
         xml = _replace_cell(xml, "J3", "Grund", "string")
         if company:
             xml = _replace_cell(xml, "C1", company, "string")
-        xml = _ignore_unrecorded_day_formulas(xml)
+        xml = _daily_balance_formulas(xml)
         for day_number in range(1, 32):
             row = day_number + 3
             for column in INPUT_COLUMNS:
@@ -896,11 +896,12 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
             current_day = date(year, month, day_number)
             record = by_day.get(current_day)
             target = 0 if current_day in holidays or (start and current_day < start) else scheduled_work_minutes(current_day)
-            if (record and time_record_code(record) == "H"
+            code = time_record_code(record) if record else ""
+            if (code == "H"
                     and worked_minutes(record) >= scheduled_work_minutes(current_day)):
                 target = 0
             actual = effective_work_minutes(record) if record else 0
-            difference = actual - target if record else 0
+            difference = actual - target if record and code != "K" else 0
             running_minutes += difference
             xml = _replace_cached_value(xml, f"K{row}", _decimal_hours(actual))
             xml = _replace_cached_value(xml, f"L{row}", _decimal_hours(target))
