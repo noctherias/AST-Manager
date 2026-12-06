@@ -701,11 +701,14 @@ def _vba_hash(members: dict[str, bytes]) -> str | None:
 
 
 def export_timesheet(destination, employee: dict, year: int, records: list[dict], company="",
-                     employment_start=None) -> Path:
+                     employment_start=None, *, month: int | None = None) -> Path:
     """Export one employee/year into the original macro-enabled template."""
     year = int(year)
     if year < 1900 or year > 2200:
         raise ValueError("Bitte ein gültiges Exportjahr auswählen.")
+    if month is not None and month not in MONTH_SHEETS:
+        raise ValueError("Bitte einen gültigen Exportmonat auswählen.")
+    export_month = month
     destination = Path(destination).absolute()
     if destination.suffix.lower() != ".xlsm":
         destination = destination.with_suffix(".xlsm")
@@ -808,6 +811,15 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
     annual_vacation_hours = vacation_target(employee, year, employment_start) / 100
     records_for_year = list(by_day.values())
     monthly_summaries = {month: monthly_summary(records_for_year, year, month) for month in MONTH_SHEETS}
+    opening_time = opening_vacation_delta = 0
+    if export_month is not None:
+        opening_time = sum(time_balance_delta(record) for day, record in by_day.items() if day.month < export_month)
+        for summary_month, summary in monthly_summaries.items():
+            if summary_month < export_month:
+                opening_vacation_delta += summary["overtime"] - summary["overtime_taken"] - summary["vacation"]
+            if summary_month != export_month:
+                monthly_summaries[summary_month] = dict.fromkeys(summary, 0)
+        by_day = {day: record for day, record in by_day.items() if day.month == export_month}
     vacation_balances = {}
     monthly_targets = {}
     vacation_change_minutes = 0
@@ -854,7 +866,11 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
                 note = f"Militärdienst: {note}" if note else "Militärdienst"
             xml = _replace_cell(xml, f"O{row}", note, "string")
         previous_sheet = MONTH_NAMES[month - 2] if month > 1 else None
-        if previous_sheet:
+        if month == export_month:
+            carry_minutes = opening_time
+            opening_hours = _decimal_hours(opening_time)
+            xml = _replace_formula_cell(xml, "F36", opening_hours, opening_hours)
+        elif previous_sheet:
             xml = _replace_formula_cell(xml, "F36", f"{previous_sheet}!F40",
                                         _decimal_hours(carry_minutes))
         else:
@@ -898,10 +914,14 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
         xml = _replace_formula_cell(xml, "F40", "ROUND(F36+SUM(M4:M34),14)",
                                     _decimal_hours(running_minutes))
         carry_minutes = running_minutes
+        if month == export_month:
+            vacation_change_minutes = opening_vacation_delta
+            opening_vacation = format(annual_vacation_hours + opening_vacation_delta / 60, ".15g")
+        else:
+            opening_vacation = (f"'{previous_sheet}'!P43" if previous_sheet
+                                else "'Jahresübersicht'!$AL$44")
         vacation_change_minutes += summary["overtime_balance"] - summary["vacation"]
         vacation_balances[month] = round(annual_vacation_hours + vacation_change_minutes / 60, 12)
-        opening_vacation = (f"'{previous_sheet}'!P43" if previous_sheet
-                            else "'Jahresübersicht'!$AL$44")
         xml = _replace_cell(xml, "K43", "Feriensaldo am Monatsende (h)", "string")
         xml = _replace_formula_cell(xml, "P43", f"ROUND({opening_vacation}-P39+P38,12)",
                                     vacation_balances[month])
@@ -976,6 +996,8 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
     workbook = re.sub(r'(<[^>]*absPath\b[^>]*\burl=")[^"]*(")', r'\1\2', workbook, count=1)
     workbook = re.sub(r'<calcPr\b([^>]*)/?>',
                       lambda m: _calc_pr(m.group(1)), workbook, count=1)
+    if export_month is not None:
+        workbook = _show_only_month(workbook, members, export_month)
     members["xl/workbook.xml"] = workbook.encode("utf-8")
     core = members["docProps/core.xml"].decode("utf-8")
     core = re.sub(r'<cp:lastModifiedBy>.*?</cp:lastModifiedBy>',
@@ -998,6 +1020,30 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
         if os.path.exists(temporary):
             os.unlink(temporary)
     return destination
+
+
+def _show_only_month(workbook: str, members: dict[str, bytes], month: int) -> str:
+    # Keep the template sheets for formulas, names and macros, with only the
+    # chosen month visible. The caller has already excluded other months' entries.
+    sheet_index = month + 5
+    selected_rel = f'r:id="rId{sheet_index}"'
+
+    def hide_sheet(match):
+        tag = match[0]
+        if selected_rel in tag or ' state=' in tag:
+            return tag
+        return tag[:-2] + ' state="hidden"/>'
+
+    workbook = re.sub(r'<sheet\b[^>]*/>', hide_sheet, workbook)
+    workbook = re.sub(r'\bactiveTab="\d+"', f'firstSheet="{sheet_index - 1}" activeTab="{sheet_index - 1}"',
+                      workbook, count=1)
+    for month_number, name in MONTH_SHEETS.items():
+        xml = members[name].decode("utf-8")
+        xml = re.sub(r'(<sheetView\b[^>]*?) tabSelected="[^"]*"', r'\1', xml, count=1)
+        if month_number == month:
+            xml = xml.replace("<sheetView ", '<sheetView tabSelected="1" ', 1)
+        members[name] = xml.encode("utf-8")
+    return workbook
 
 
 def _valid_day(year: int, month: int, day: int) -> bool:

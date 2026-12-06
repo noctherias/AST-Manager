@@ -34,6 +34,30 @@ def fill_rgb(styles, sheet, reference):
 
 
 class TimesheetExcelTests(unittest.TestCase):
+    def test_single_month_contains_only_its_entries_and_carries_opening_balances(self):
+        employee = {"first_name": "Max", "last_name": "Muster", "code": "TEST"}
+        records = [
+            {"day": "2026-01-05", "worked_minutes": 585, "code": "", "note": "Nur Januar"},
+            {"day": "2026-01-06", "worked_minutes": 525, "code": "F"},
+            {"day": "2026-02-02", "worked_minutes": 645, "code": "", "note": "Diesen Monat"},
+            {"day": "2026-03-02", "worked_minutes": 525, "code": "", "note": "Nur März"},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "februar.xlsm"
+            export_timesheet(path, employee, 2026, records, month=2)
+            with zipfile.ZipFile(path) as workbook:
+                definition = ET.fromstring(workbook.read("xl/workbook.xml"))
+                visible = [sheet.get("name") for sheet in definition.findall("x:sheets/x:sheet", NS)
+                           if sheet.get("state", "visible") == "visible"]
+                self.assertEqual(visible, ["Februar"])
+                self.assertEqual(definition.find("x:bookViews/x:workbookView", NS).get("activeTab"), "6")
+                sheet = ET.fromstring(workbook.read("xl/worksheets/sheet7.xml"))
+                self.assertNotIn(b"Nur Januar", workbook.read("xl/worksheets/sheet6.xml"))
+                self.assertNotIn("Nur März".encode(), workbook.read("xl/worksheets/sheet8.xml"))
+        self.assertEqual(cell(sheet, "O5").findtext("x:is/x:t", namespaces=NS), "Diesen Monat")
+        for ref, expected in {"F36": -7.75, "P5": -5.75, "P43": 167.25}.items():
+            self.assertEqual(float(cell(sheet, ref).findtext("x:v", namespaces=NS)), expected)
+
     def test_vacation_balance_is_carried_across_months_and_can_go_negative(self):
         employee = {"first_name": "Max", "last_name": "Muster", "code": "AST-999"}
         records = [

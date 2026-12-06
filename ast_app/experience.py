@@ -12,7 +12,7 @@ from .pages import Receivables, SettingsPage, SalaryPage, save_path, PdfPreview
 from .dialogs import EmployeeDialog, InvoiceDialog, TimeRecordDialog, BulkTimeDialog, ManualReminderDialog
 from .domain import (TIME_CODES, is_military_note, chf, number, display_date, effective_work_minutes,
                      report_time_record, target_work_minutes, time_balance_delta, worked_minutes)
-from .timesheet_excel import export_timesheet
+from .timesheet_excel import MONTH_NAMES, export_timesheet
 from .timesheet_pdf import export_timesheet_pdf
 from .excel_import import import_timesheet
 from .excel_trust import ensure_excel_trusted_folder, unblock_excel_file
@@ -22,16 +22,17 @@ from .update_ui import UpdateSettings
 from .export_paths import configured_directory, employee_year_folders
 
 
-def timesheet_filename(employee, year):
-    """Stable Windows filename: Stundennachweis_Jahr_Nachname_Vorname.xlsm."""
+def timesheet_filename(employee, year, month=None):
+    """Keep annual filenames and distinguish single-month exports."""
     def part(value):
         value = re.sub(r'[<>:"/\\|?*]+', "", str(value).strip())
         return re.sub(r"\s+", "_", value).strip("._") or "Unbekannt"
-    return f"Stundennachweis_{int(year)}_{part(employee.get('last_name'))}_{part(employee.get('first_name'))}.xlsm"
+    period = str(int(year)) if month is None else f"{int(year)}-{month:02d}"
+    return f"Stundennachweis_{period}_{part(employee.get('last_name'))}_{part(employee.get('first_name'))}.xlsm"
 
 
-def timesheet_pdf_filename(employee, year):
-    return timesheet_filename(employee, year).removesuffix(".xlsm") + ".pdf"
+def timesheet_pdf_filename(employee, year, month=None):
+    return timesheet_filename(employee, year, month).removesuffix(".xlsm") + ".pdf"
 
 
 def menu_button(title, entries):
@@ -498,6 +499,10 @@ class TimeWorkspace(Page):
         self.pdf_btn = button("PDF erstellen", self.export_pdf)
         self.export_btn = button("Excel speichern", self.export_excel, True)
         row.addWidget(button("Excel importieren", self.import_excel))
+        self.export_month = combo([("Ganzes Jahr", None), *((name, index) for index, name in enumerate(MONTH_NAMES, 1))])
+        self.export_month.setAccessibleName("Zeitraum für Excel- und PDF-Export")
+        self.export_month.setToolTip("Wähle das ganze Kalenderjahr oder einen einzelnen Monat für beide Exporte.")
+        row.addWidget(self.export_month)
         row.addWidget(self.pdf_btn)
         row.addWidget(self.export_btn)
         self.cards = self.metrics([("Arbeitszeit", "Summe der erfassten Zeiten", True),
@@ -659,15 +664,16 @@ class TimeWorkspace(Page):
         if not self.employee:
             return
         year = self.year.currentData()
+        month = self.export_month.currentData()
         folders = employee_year_folders(self.employee, year)
-        path = save_path(self, "Stundennachweis als PDF", timesheet_pdf_filename(self.employee, year),
+        path = save_path(self, "Stundennachweis als PDF", timesheet_pdf_filename(self.employee, year, month),
                          "pdf", "timesheets_pdf", folders)
         if not path:
             return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             result = export_timesheet_pdf(path, self.employee, year, self.current_records,
-                                          self.db.settings().get("company", ""), self.employment_start())
+                                          self.db.settings().get("company", ""), self.employment_start(), month=month)
         finally:
             QApplication.restoreOverrideCursor()
         PdfPreview(self, result).exec()
@@ -677,13 +683,14 @@ class TimeWorkspace(Page):
         if not self.employee:
             return
         year = self.year.currentData()
+        month = self.export_month.currentData()
         folders = employee_year_folders(self.employee, year)
-        path = save_path(self, "Stundennachweis als Excel-Datei", timesheet_filename(self.employee, year),
+        path = save_path(self, "Stundennachweis als Excel-Datei", timesheet_filename(self.employee, year, month),
                          "xlsm", "timesheets_excel", folders)
         if path:
             result = export_timesheet(path, self.employee, year, self.current_records,
                                       self.db.settings().get("company", ""),
-                                      self.employment_start())
+                                      self.employment_start(), month=month)
             unblock_excel_file(result)
             trust_error = ensure_excel_trusted_folder(result.parent)
             message = ("Die Excel-Datei wurde vollständig befüllt. Die Schaltflächen «PDF erstellen» und "

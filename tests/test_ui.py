@@ -207,8 +207,9 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(workspace.employee)
         excel_path = Path(self.temp.name) / "Stundennachweis.xlsm"
         pdf_path = Path(self.temp.name) / "Stundennachweis.pdf"
-        def print_sheets(workbook, folder):
+        def print_sheets(workbook, folder, month):
             self.assertTrue(workbook.is_file())
+            self.assertIsNone(month)
             return [report_pdf(folder / "page.pdf", "Excel-Druck", "Test", ["Tag"], [["Montag"]], "")]
 
         with (patch("ast_app.experience.save_path", side_effect=[str(excel_path), str(pdf_path)]),
@@ -236,7 +237,8 @@ class UiTests(unittest.TestCase):
         page.use_hired.setChecked(False)
         pdf_path = Path(self.temp.name) / "layout.pdf"
 
-        def print_sheets(workbook, folder):
+        def print_sheets(workbook, folder, month):
+            self.assertEqual(month, 9)
             with ZipFile(workbook) as archive:
                 september = ET.fromstring(archive.read("xl/worksheets/sheet14.xml"))
             for ref, value in {"D10": "4", "M10": "0", "D11": "2", "M11": "-2"}.items():
@@ -247,6 +249,7 @@ class UiTests(unittest.TestCase):
         with (patch("ast_app.experience.save_path", return_value=str(pdf_path)),
               patch("ast_app.timesheet_pdf._print_excel_sheets", side_effect=print_sheets) as print_job,
               patch("ast_app.experience.PdfPreview")):
+            page.export_month.setCurrentIndex(page.export_month.findData(9))
             page.export_pdf()
         print_job.assert_called_once()
         self.assertTrue(pdf_path.is_file())
