@@ -8,7 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from .domain import (KINDS, TIME_CODES, MILITARY_REASON, is_military_note, time_record_code,
+from .domain import (ABSENCE_TIME_CODES, KINDS, TIME_CODES, MILITARY_REASON, is_military_note, time_record_code,
                      iso, invoice_state, normalize_time_code, period_balance,
                      salary_totals, scheduled_work_minutes, worked_minutes)
 
@@ -432,10 +432,9 @@ class Database:
         if d["worked_minutes"] == 0 and not d["code"]:
             raise ValueError("Bitte eine Arbeitszeit oder einen Abwesenheitscode erfassen.")
         scheduled = scheduled_work_minutes(d["day"])
-        absence_reasons = {"F", "K", "U", "M", "H"}
-        if d["code"] in absence_reasons and d["worked_minutes"] > scheduled:
+        if d["code"] in ABSENCE_TIME_CODES and d["worked_minutes"] > scheduled:
             raise ValueError("Die Abwesenheitszeit darf die Sollzeit dieses Tages nicht überschreiten.")
-        if d["worked_minutes"] < scheduled and d["code"] != "H" and d["code"] not in absence_reasons:
+        if d["worked_minutes"] < scheduled and d["code"] != "H" and d["code"] not in ABSENCE_TIME_CODES:
             raise ValueError("Bitte einen Grund für die geringere IST-Zeit auswählen.")
         if d["code"] == "M" and not d["note"]:
             raise ValueError("Bitte die andere Minderzeit unter Bemerkung kurz begründen.")

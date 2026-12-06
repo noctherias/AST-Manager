@@ -660,12 +660,13 @@ class TimeWorkspace(Page):
                 self._difference(worked - scheduled),
                 self._reason(record), record.get("rapport_number", ""), record["note"],
             ])
-        totals = {key: 0 for key in ("overtime", "vacation", "sick", "accident", "other")}
+        totals = {key: 0 for key in ("worked", "overtime", "vacation", "sick", "accident", "other", "overtime_taken", "holiday")}
         for month in range(1, 13):
             for key, value in monthly_summary(self.current_records, year, month).items():
                 totals[key] += value
         hours = lambda value: f"{value / 60:.2f} h"
-        summary = (f"Überstunden {hours(totals['overtime'])} · Ferien/Freizeit {hours(totals['vacation'])} · "
+        summary = (f"Gearbeitet {hours(totals['worked'])} · Überstunden {hours(totals['overtime'])} · "
+                   f"Ferien {hours(totals['vacation'])} · Überzeit bezogen {hours(totals['overtime_taken'])} · "
                    f"Krankheit {hours(totals['sick'])} · Unfall {hours(totals['accident'])} · "
                    f"Übrige Minderzeit {hours(totals['other'])} · "
                    f"Ferien-Soll {vacation_target(self.employee, year, self.employment_start()) / 100:.2f} h")

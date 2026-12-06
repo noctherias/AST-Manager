@@ -329,7 +329,7 @@ class TimeRecordDialog(FormDialog):
         self.add("rapport_number", "Rapportnummer", line(r.get("rapport_number", ""), "optional; nur intern im Programm"))
         self.add("note", "Bemerkung", line(r.get("note", ""), "z. B. Baustelle Zürich"))
         hint = label("Ohne Abweichungsgrund werden die tatsächlich gearbeiteten Stunden erfasst. "
-                     "Bei Ferien, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit werden hier die Abwesenheitsstunden erfasst. "
+                     "Bei Ferien, bezogener Überzeit, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit werden hier die Abwesenheitsstunden erfasst. "
                      "Regelzeit: Montag–Donnerstag 8.75 h, Freitag 8.25 h. "
                      "Für eine Stunde weniger vor einem Feiertag wählst du «Feiertag» und trägst 1.00 h ein. "
                      "Wähle für Militärdienst den eigenen Grund. Bei «Andere begründete Minderzeit» ist eine kurze Bemerkung erforderlich.", "muted")
@@ -419,7 +419,7 @@ class BulkTimeDialog(FormDialog):
         self.preview = label("", "muted")
         self.form.addRow("Auswahl", self.preview)
         hint = label("Wähle einen Zeitraum und die gewünschten Wochentage. Ohne Abweichungsgrund erfasst die Automatik normale Arbeit. "
-                     "Mit Ferien, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit erfasst sie die vollständige "
+                     "Mit Ferien, bezogener Überzeit, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit erfasst sie die vollständige "
                      "Abwesenheitszeit je ausgewähltem Tag. Für eine Teilabwesenheit die Automatik ausschalten und die Stunden eintragen. "
                      "Wähle für Militärdienst den eigenen Grund. Bei «Andere begründete Minderzeit» bitte den konkreten Grund angeben.", "muted")
         hint.setWordWrap(True)

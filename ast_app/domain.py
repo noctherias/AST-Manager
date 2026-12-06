@@ -8,6 +8,7 @@ KINDS = {"vacation": "Ferien", "overtime": "Überzeit", "sick": "Krankheit", "ac
 TIME_CODES = {
     "": "Keine Abweichung",
     "F": "Ferien",
+    "Z": "Überzeit bezogen",
     "K": "Krankheit",
     "U": "Unfall",
     "M": "Andere begründete Minderzeit",
@@ -15,7 +16,8 @@ TIME_CODES = {
 }
 MILITARY_REASON = "MIL"  # Form selection; stored as M so Excel and older apps can read it.
 TIME_REASON_CHOICES = {**TIME_CODES, MILITARY_REASON: "Militärdienst · ohne Ferienabzug"}
-ABSENCE_TIME_CODES = {"F", "K", "U", "M", "H"}
+VACATION_DEDUCTION_CODES = {"F", "Z"}
+ABSENCE_TIME_CODES = VACATION_DEDUCTION_CODES | {"K", "U", "M", "H"}
 
 # Codes from exports and databases created before the simplified code system.
 LEGACY_TIME_CODES = {

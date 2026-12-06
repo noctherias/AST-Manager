@@ -39,6 +39,9 @@ class TimesheetExcelTests(unittest.TestCase):
         records = [
             {"day": "2026-01-05", "worked_minutes": 525, "code": "F"},
             {"day": "2026-01-06", "worked_minutes": 525, "code": "M", "note": "Militärdienst"},
+            {"day": "2026-01-07", "worked_minutes": 240, "code": "K"},
+            {"day": "2026-01-08", "worked_minutes": 525, "code": "Z"},
+            {"day": "2026-03-02", "worked_minutes": 525, "code": ""},
         ]
         records.extend(
             {"day": f"2026-02-{day:02}", "worked_minutes": 495 if weekday == 4 else 525, "code": "F"}
@@ -49,22 +52,25 @@ class TimesheetExcelTests(unittest.TestCase):
             export_timesheet(target, employee, 2026, records, "AST Elektro AG")
             with zipfile.ZipFile(target) as exported:
                 for sheet_number, previous, balance in (
-                    (6, "'Jahresübersicht'!$AL$44", 164.25),
-                    (7, "'Januar'!P43", -8.75),
-                    (8, "'Februar'!P43", -8.75),
-                    (17, "'November'!P43", -8.75),
+                    (6, "'Jahresübersicht'!$AL$44", 155.50),
+                    (7, "'Januar'!P43", -17.50),
+                    (8, "'Februar'!P43", -17.50),
+                    (17, "'November'!P43", -17.50),
                 ):
                     sheet = ET.fromstring(exported.read(f"xl/worksheets/sheet{sheet_number}.xml"))
                     self.assertEqual(cell(sheet, "P43").findtext("x:f", namespaces=NS),
-                                     f"ROUND({previous}-P37,2)")
+                                     f"ROUND({previous}-P37-P41,2)")
                     self.assertEqual(float(cell(sheet, "P43").findtext("x:v", namespaces=NS)), balance)
                 annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
                 self.assertEqual(cell(annual, "A46").findtext("x:is/x:t", namespaces=NS),
-                                 "H = Feiertag / verkürzter Tag")
+                                 "H = Feiertag / verkürzter Tag (h)")
                 self.assertIsNone(annual.find(".//x:row[@r='45']", NS).get("hidden"))
                 self.assertEqual(cell(annual, "E45").findtext("x:f", namespaces=NS), "'Februar'!P43")
-                self.assertEqual(cell(annual, "AL45").findtext("x:f", namespaces=NS), "ROUND(AL44-AL38,2)")
-                for address, value in {"AL44": 173, "AL38": 181.75, "AL45": -8.75}.items():
+                self.assertEqual(cell(annual, "AL45").findtext("x:f", namespaces=NS), "ROUND(AL44-AL38-AL47,2)")
+                self.assertIsNone(annual.find(".//x:row[@r='47']", NS).get("hidden"))
+                totals = {"AL36": 13.5, "AL38": 181.75, "AL39": 4, "AL41": 8.75,
+                          "AL44": 173, "AL45": -17.50, "AL47": 8.75}
+                for address, value in totals.items():
                     self.assertEqual(float(cell(annual, address).findtext("x:v", namespaces=NS)), value)
 
     def test_military_absence_is_excluded_from_vacation_totals(self):
@@ -111,7 +117,7 @@ class TimesheetExcelTests(unittest.TestCase):
                 for sheet_name in [f"xl/worksheets/sheet{number}.xml" for number in range(6, 18)]:
                     removed_formulas = (source.read(sheet_name).count(b"<f")
                                         - exported.read(sheet_name).count(b"<f"))
-                    self.assertIn(removed_formulas, {19, 20, 21})  # Includes the new P43 balance formula.
+                    self.assertIn(removed_formulas, {13, 14, 15})
                 january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
                 self.assertAlmostEqual(float(cell(january, "D8").find("x:v", NS).text), 8.75)
                 self.assertEqual(cell(january, "D3").find("x:is/x:t", NS).text, "Arbeitszeit (h)")
@@ -131,9 +137,9 @@ class TimesheetExcelTests(unittest.TestCase):
                 self.assertIsNone(cell(january, "J37").find("x:f", NS))
                 self.assertEqual(cell(january, "K39").find("x:v", NS).text,
                                  "Unfall · U (h)")
-                self.assertIn("F = Ferien", cell(january, "K41").find("x:is/x:t", NS).text)
-                self.assertIn("H = Feiertag", cell(january, "K42").find("x:is/x:t", NS).text)
-                self.assertNotIn("Homeoffice", cell(january, "K42").find("x:is/x:t", NS).text)
+                self.assertIn("Überzeit bezogen · Z", cell(january, "K41").findtext("x:v", namespaces=NS))
+                self.assertIn("Tatsächlich gearbeitet", cell(january, "K42").findtext("x:v", namespaces=NS))
+                self.assertIn("Tag · H", cell(january, "K44").findtext("x:v", namespaces=NS))
                 expected_colours = {
                     36: "FFDDF3E4", 37: "FFDCEEFF", 38: "FFFFF2CC",
                     39: "FFF7D6D6", 40: "FFFCE4D6",
@@ -211,9 +217,9 @@ class TimesheetExcelTests(unittest.TestCase):
                 settings = ET.fromstring(exported.read("xl/worksheets/sheet1.xml"))
                 self.assertEqual(cell(settings, "C2").find("x:v", NS).text, "2026")
                 self.assertEqual(cell(settings, "C3").find("x:is/x:t", NS).text, "Max Muster")
-                expected_codes = ["F", "K", "U", "M", "H"]
+                expected_codes = ["F", "K", "U", "M", "H", "Z"]
                 self.assertEqual([cell(settings, f"B{row}").find("x:is/x:t", NS).text
-                                  for row in range(20, 25)], expected_codes)
+                                  for row in range(20, 26)], expected_codes)
                 self.assertEqual(cell(settings, "A23").find("x:is/x:t", NS).text,
                                  "Andere begründete Minderzeit")
                 october_xml = exported.read("xl/worksheets/sheet15.xml").decode("utf-8")
@@ -241,7 +247,8 @@ class TimesheetExcelTests(unittest.TestCase):
             {"day": "2026-02-06", "worked_minutes": 0, "code": "T"},
         ]
         self.assertEqual(monthly_summary(records, 2026, 2), {
-            "overtime": 75, "vacation": 525, "sick": 225, "accident": 0, "other": 45,
+            "worked": 1875, "overtime": 75, "vacation": 525, "sick": 225, "accident": 0,
+            "other": 45, "overtime_taken": 0, "holiday": 0,
         })
 
     def test_sickness_summary_adds_entered_absence_hours(self):
