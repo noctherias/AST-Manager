@@ -585,6 +585,24 @@ def monthly_target_minutes(year: int, month: int, employment_start: str | date |
     return total
 
 
+def _interpret_overtime_note(record: dict, day: date, holidays: set[date]) -> dict:
+    """Convert explicitly noted overtime drawdown to the export's absence hours."""
+    code = time_record_code(record)
+    note = " ".join(str(record.get("note") or "").casefold().split())
+    if code not in ("", "F", "M") or not re.search(r"\b(?:überzeit|ueberzeit) eingezogen\b", note):
+        return record
+    if re.search(r"\b(?:keine|nicht) (?:überzeit|ueberzeit) eingezogen\b", note):
+        return record
+
+    entered = worked_minutes(record)
+    if not code:
+        target = 0 if day in holidays else scheduled_work_minutes(day)
+        entered = max(0, target - entered)
+    if entered == 0:
+        return record
+    return {**record, "code": "Z", "worked_minutes": entered}
+
+
 def monthly_summary(records: list[dict], year: int, month: int) -> dict[str, int]:
     """Summarise recorded deviations without treating missing records as absences."""
     reason_keys = {"F": "vacation", "K": "sick", "U": "accident", "M": "other",
@@ -804,11 +822,15 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
 
     start = (date.fromisoformat(employment_start) if isinstance(employment_start, str)
              else employment_start)
-    records = [record for record in records
-               if not start or date.fromisoformat(record["day"]) >= start]
-    by_day = {date.fromisoformat(r["day"]): r for r in records if date.fromisoformat(r["day"]).year == year}
+    holidays = company_holidays(year)
+    by_day = {}
+    for record in records:
+        day = date.fromisoformat(record["day"])
+        if day.year == year and (not start or day >= start):
+            by_day[day] = _interpret_overtime_note(record, day, holidays)
     annual_vacation_hours = vacation_target(employee, year, employment_start) / 100
-    monthly_summaries = {month: monthly_summary(records, year, month) for month in MONTH_SHEETS}
+    records_for_year = list(by_day.values())
+    monthly_summaries = {month: monthly_summary(records_for_year, year, month) for month in MONTH_SHEETS}
     vacation_balances = {}
     vacation_used = 0
     # One restrained palette is used in the month and annual summaries. This
@@ -833,7 +855,6 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
         (40, fill_other),
     )
     carry_minutes = 0
-    holidays = company_holidays(year)
     for month, xml_name in MONTH_SHEETS.items():
         xml = members[xml_name].decode("utf-8")
         xml = _simplify_time_columns(xml)

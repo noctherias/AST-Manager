@@ -251,6 +251,32 @@ class TimesheetExcelTests(unittest.TestCase):
             "other": 45, "overtime_taken": 0, "holiday": 0,
         })
 
+    def test_export_recognizes_overtime_notes_and_preserves_actual_hours(self):
+        employee = {"first_name": "Max", "last_name": "Muster", "code": "AST-999"}
+        records = [
+            {"day": "2026-01-08", "worked_minutes": 465, "code": "", "note": "Keine Überzeit eingezogen"},
+            {"day": "2026-01-09", "worked_minutes": 375, "code": "", "note": "Überzeit eingezogen"},
+            {"day": "2026-01-12", "worked_minutes": 60, "code": "M", "note": "1 h ÜBERZEIT eingezogen"},
+            {"day": "2026-01-13", "worked_minutes": 240, "code": "K", "note": "Krankheit"},
+            {"day": "2026-01-14", "worked_minutes": 90, "code": "Z", "note": "Überzeit eingezogen"},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "export.xlsm"
+            export_timesheet(target, employee, 2026, records)
+            with zipfile.ZipFile(target) as exported:
+                january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
+                annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
+        for ref in ("J12", "J15", "J17"):
+            self.assertEqual(cell(january, ref).findtext("x:is/x:t", namespaces=NS), "Z")
+        self.assertEqual(cell(january, "J16").findtext("x:is/x:t", namespaces=NS), "K")
+        self.assertIsNone(cell(january, "J11").findtext("x:is/x:t", namespaces=NS))
+        for sheet, values in (
+            (january, {"D12": 2, "K12": 6.25, "P38": 4, "P40": 0, "P41": 4.5, "P43": 168.5}),
+            (annual, {"AL39": 4, "AL47": 4.5, "AL45": 168.5}),
+        ):
+            for ref, value in values.items():
+                self.assertEqual(float(cell(sheet, ref).findtext("x:v", namespaces=NS)), value)
+
     def test_sickness_summary_adds_entered_absence_hours(self):
         records = [
             {"day": "2025-10-08", "worked_minutes": 0, "code": "K"},
