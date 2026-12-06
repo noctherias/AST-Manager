@@ -17,7 +17,7 @@ SYNC_SETTING_KEYS = (
     "company", "address", "postcode", "city", "phone", "email", "website", "contact",
     "reminder_text_1", "reminder_text_2", "reminder_text_3", "reminder_text_4",
 )
-CODE_TO_REASON = {"": "Arbeit", "H": "Feiertag", "F": "Ferien", "K": "Krankheit", "U": "Unfall", "M": "Begründete Minderzeit", "HO": "Homeoffice", "B": "Berufsschule"}
+CODE_TO_REASON = {"": "Arbeit", "H": "Feiertag", "F": "Ferien", "Z": "Überzeit bezogen", "K": "Krankheit", "U": "Unfall", "M": "Begründete Minderzeit", "HO": "Homeoffice", "B": "Berufsschule"}
 REASON_TO_CODE = {value: key for key, value in CODE_TO_REASON.items()}
 REFERENCE_TO_WEB = {"work": "Arbeitszeugnis", "interim": "Zwischenzeugnis", "apprentice": "Lehrzeugnis"}
 REFERENCE_TO_DESKTOP = {value: key for key, value in REFERENCE_TO_WEB.items()}

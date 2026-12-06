@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse, quote
@@ -17,6 +18,8 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from . import __version__
 
 ASSET_NAME = "AST-Verwaltung-Setup-x64.exe"
+SYNC_PREVIEW_TAG = "sync-preview-1"
+SYNC_PREVIEW_ASSET = "AST-Verwaltung-Sync-Testversion-Windows.zip"
 MAX_INSTALLER = 400 * 1024 * 1024
 
 
@@ -99,13 +102,17 @@ def parse_release(data, repository, current=__version__):
         return None
     if version_tuple(tag) <= version_tuple(current):
         return None
-    assets = [a for a in data.get("assets", []) if a.get("name") == ASSET_NAME and a.get("state") == "uploaded"]
+    return _release_asset(data, repo, tag, ASSET_NAME, tag.removeprefix("v"))
+
+
+def _release_asset(data, repo, tag, name, version):
+    assets = [a for a in data.get("assets", []) if a.get("name") == name and a.get("state") == "uploaded"]
     if len(assets) != 1:
-        raise UpdateError("Das neue Release enthält noch kein vollständiges Windows-Setup.")
+        raise UpdateError("Das Release enthält den erwarteten Download noch nicht.")
     asset = assets[0]
-    expected = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/{ASSET_NAME}"
+    expected = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/{name}"
     if asset.get("browser_download_url", "").casefold() != expected.casefold():
-        raise UpdateError("Der Installer gehört nicht zum eingestellten Repository und Release.")
+        raise UpdateError("Die Datei gehört nicht zum eingestellten Repository und Release.")
     asset_id = asset.get("id")
     if not isinstance(asset_id, int) or isinstance(asset_id, bool) or asset_id <= 0:
         raise UpdateError("Die Download-Kennung fehlt.")
@@ -114,27 +121,43 @@ def parse_release(data, repository, current=__version__):
         raise UpdateError("Die Download-Adresse gehört nicht zum Repository.")
     digest = asset.get("digest", "") or ""
     if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", digest):
-        raise UpdateError("Für das Setup fehlt die SHA-256-Prüfsumme von GitHub.")
+        raise UpdateError("Für die Datei fehlt die SHA-256-Prüfsumme von GitHub.")
     size = asset.get("size")
     if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_INSTALLER:
-        raise UpdateError("Die Grösse des Setups ist ungültig.")
-    return Release(tag.removeprefix("v"), str(data.get("body") or "Verbesserungen und Fehlerbehebungen.")[:20000],
+        raise UpdateError("Die Grösse des Downloads ist ungültig.")
+    return Release(version, str(data.get("body") or "Verbesserungen und Fehlerbehebungen.")[:20000],
                    f"https://github.com/{repo}/releases/tag/{quote(tag, safe='')}", api_url, size, digest[7:].lower())
 
 
 def check_release(repository, current=__version__, opener=open_url):
     repo = repository_name(repository)
+    return parse_release(_release_metadata(repo, "latest", opener), repo, current)
+
+
+def check_sync_preview(repository, opener=open_url):
+    repo = repository_name(repository)
+    data = _release_metadata(repo, "tags/" + SYNC_PREVIEW_TAG, opener, allow_missing=True)
+    if data is None or data.get("draft") or data.get("prerelease") is not True:
+        return None
+    if data.get("tag_name") != SYNC_PREVIEW_TAG:
+        raise UpdateError("GitHub meldet eine unerwartete Testversion.")
+    return _release_asset(data, repo, SYNC_PREVIEW_TAG, SYNC_PREVIEW_ASSET, SYNC_PREVIEW_TAG)
+
+
+def _release_metadata(repo, path, opener, allow_missing=False):
     try:
-        with opener(f"https://api.github.com/repos/{repo}/releases/latest") as response:
+        with opener(f"https://api.github.com/repos/{repo}/releases/{path}") as response:
             raw = response.read(2 * 1024 * 1024 + 1)
             if len(raw) > 2 * 1024 * 1024:
                 raise UpdateError("Die Release-Antwort ist zu gross.")
             data = json.loads(raw)
         if not isinstance(data, dict):
             raise UpdateError("GitHub hat ungültige Release-Daten geliefert.")
-        return parse_release(data, repo, current)
+        return data
     except HTTPError as e:
         if e.code == 404:
+            if allow_missing:
+                return None
             raise UpdateError("Der automatische Update-Kanal ist momentan nicht öffentlich erreichbar.") from None
         if e.code == 401:
             raise UpdateError("GitHub hat die automatische Versionsprüfung abgelehnt.") from None
@@ -151,11 +174,23 @@ def download_release(release, directory, progress=lambda current, total: None, c
     # Only fixed filenames plus a previously validated version enter local paths.
     version_tuple(release.version)
     final = folder / f"AST-Verwaltung-{release.version}-Setup.exe"
-    partial = final.with_suffix(".part")
+    return _download(release, final, b"MZ", progress, cancelled, opener)
+
+
+def download_sync_preview(release, destination, progress=lambda current, total: None,
+                          cancelled=lambda: False, opener=open_url):
+    if release.version != SYNC_PREVIEW_TAG:
+        raise UpdateError("Die angebotene Datei ist keine AST-Synchronisations-Testversion.")
+    return _download(release, Path(destination), b"PK\x03\x04", progress, cancelled, opener)
+
+
+def _download(release, final, signature, progress, cancelled, opener):
     digest, size = hashlib.sha256(), 0
     started = time.monotonic()
+    temp = tempfile.NamedTemporaryFile(dir=final.parent, suffix=".part", delete=False)
+    partial = Path(temp.name)
     try:
-        with opener(release.download_url) as response, partial.open("wb") as out:
+        with temp as out, opener(release.download_url) as response:
             while True:
                 if cancelled():
                     raise UpdateError("Download abgebrochen.")
@@ -171,10 +206,12 @@ def download_release(release, directory, progress=lambda current, total: None, c
                 digest.update(chunk)
                 progress(size, release.size)
         if size != release.size or digest.hexdigest() != release.sha256:
-            raise UpdateError("Die Datei ist unvollständig oder ihre Prüfsumme stimmt nicht. Sie wird nicht installiert.")
+            raise UpdateError("Die Datei ist unvollständig oder ihre Prüfsumme stimmt nicht.")
         with partial.open("rb") as check:
-            if check.read(2) != b"MZ":
-                raise UpdateError("Die Datei ist kein Windows-Setup.")
+            if check.read(len(signature)) != signature:
+                raise UpdateError("Der Download hat ein unerwartetes Dateiformat.")
+        if cancelled():
+            raise UpdateError("Download abgebrochen.")
         partial.replace(final)
         return final
     finally:

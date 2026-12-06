@@ -34,6 +34,64 @@ def fill_rgb(styles, sheet, reference):
 
 
 class TimesheetExcelTests(unittest.TestCase):
+    def test_vacation_balance_is_carried_across_months_and_can_go_negative(self):
+        employee = {"first_name": "Max", "last_name": "Muster", "code": "AST-999"}
+        records = [
+            {"day": "2026-01-05", "worked_minutes": 525, "code": "F"},
+            {"day": "2026-01-06", "worked_minutes": 525, "code": "M", "note": "Militärdienst"},
+            {"day": "2026-01-07", "worked_minutes": 240, "code": "K"},
+            {"day": "2026-01-08", "worked_minutes": 525, "code": "Z"},
+            {"day": "2026-03-02", "worked_minutes": 525, "code": ""},
+        ]
+        records.extend(
+            {"day": f"2026-02-{day:02}", "worked_minutes": 495 if weekday == 4 else 525, "code": "F"}
+            for day in range(1, 29) if (weekday := date(2026, 2, day).weekday()) < 5
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "export.xlsm"
+            export_timesheet(target, employee, 2026, records, "AST Elektro AG")
+            with zipfile.ZipFile(target) as exported:
+                for sheet_number, previous, balance in (
+                    (6, "'Jahresübersicht'!$AL$44", 155.50),
+                    (7, "'Januar'!P43", -17.50),
+                    (8, "'Februar'!P43", -17.50),
+                    (17, "'November'!P43", -17.50),
+                ):
+                    sheet = ET.fromstring(exported.read(f"xl/worksheets/sheet{sheet_number}.xml"))
+                    self.assertEqual(cell(sheet, "P43").findtext("x:f", namespaces=NS),
+                                     f"ROUND({previous}-P37-P41,2)")
+                    self.assertEqual(float(cell(sheet, "P43").findtext("x:v", namespaces=NS)), balance)
+                annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
+                self.assertEqual(cell(annual, "A46").findtext("x:is/x:t", namespaces=NS),
+                                 "H = Feiertag / verkürzter Tag (h)")
+                self.assertIsNone(annual.find(".//x:row[@r='45']", NS).get("hidden"))
+                self.assertEqual(cell(annual, "E45").findtext("x:f", namespaces=NS), "'Februar'!P43")
+                self.assertEqual(cell(annual, "AL45").findtext("x:f", namespaces=NS), "ROUND(AL44-AL38-AL47,2)")
+                self.assertIsNone(annual.find(".//x:row[@r='47']", NS).get("hidden"))
+                totals = {"AL36": 13.5, "AL38": 181.75, "AL39": 4, "AL41": 8.75,
+                          "AL44": 173, "AL45": -17.50, "AL47": 8.75}
+                for address, value in totals.items():
+                    self.assertEqual(float(cell(annual, address).findtext("x:v", namespaces=NS)), value)
+
+    def test_military_absence_is_excluded_from_vacation_totals(self):
+        employee = {"first_name": "Max", "last_name": "Muster", "code": "AST-999"}
+        records = [
+            {"day": "2026-01-05", "worked_minutes": 525, "code": "F", "note": "Militär"},
+            {"day": "2026-01-06", "worked_minutes": 525, "code": "M", "note": "Militärdienst"},
+            {"day": "2026-01-07", "worked_minutes": 525, "code": "F", "note": "Ferien"},
+        ]
+        totals = monthly_summary(records, 2026, 1)
+        self.assertEqual((totals["vacation"], totals["other"]), (525, 1050))
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "export.xlsm"
+            export_timesheet(target, employee, 2026, records, "AST Elektro AG")
+            with zipfile.ZipFile(target) as exported:
+                january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
+                annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
+                self.assertEqual(cell(january, "J8").findtext("x:is/x:t", namespaces=NS), "M")
+                self.assertEqual(float(cell(january, "P37").findtext("x:v", namespaces=NS)), 8.75)
+                self.assertEqual(float(cell(annual, "AL38").findtext("x:v", namespaces=NS)), 8.75)
+
     def test_original_package_and_macros_survive_exact_cell_export(self):
         template = Path("templates/Zeiterfassung_Vorlage.xlsm")
         with tempfile.TemporaryDirectory() as folder:
@@ -59,7 +117,7 @@ class TimesheetExcelTests(unittest.TestCase):
                 for sheet_name in [f"xl/worksheets/sheet{number}.xml" for number in range(6, 18)]:
                     removed_formulas = (source.read(sheet_name).count(b"<f")
                                         - exported.read(sheet_name).count(b"<f"))
-                    self.assertIn(removed_formulas, {20, 21, 22})
+                    self.assertIn(removed_formulas, {13, 14, 15})
                 january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
                 self.assertAlmostEqual(float(cell(january, "D8").find("x:v", NS).text), 8.75)
                 self.assertEqual(cell(january, "D3").find("x:is/x:t", NS).text, "Arbeitszeit (h)")
@@ -79,9 +137,9 @@ class TimesheetExcelTests(unittest.TestCase):
                 self.assertIsNone(cell(january, "J37").find("x:f", NS))
                 self.assertEqual(cell(january, "K39").find("x:v", NS).text,
                                  "Unfall · U (h)")
-                self.assertIn("F Ferien", cell(january, "K41").find("x:is/x:t", NS).text)
-                self.assertIn("H Feiertag", cell(january, "K42").find("x:is/x:t", NS).text)
-                self.assertNotIn("Homeoffice", cell(january, "K42").find("x:is/x:t", NS).text)
+                self.assertIn("Überzeit bezogen · Z", cell(january, "K41").findtext("x:v", namespaces=NS))
+                self.assertIn("Tatsächlich gearbeitet", cell(january, "K42").findtext("x:v", namespaces=NS))
+                self.assertIn("Tag · H", cell(january, "K44").findtext("x:v", namespaces=NS))
                 expected_colours = {
                     36: "FFDDF3E4", 37: "FFDCEEFF", 38: "FFFFF2CC",
                     39: "FFF7D6D6", 40: "FFFCE4D6",
@@ -147,7 +205,7 @@ class TimesheetExcelTests(unittest.TestCase):
                     self.assertEqual(fill_rgb(styles, annual, f"B{row}"), expected_colour)
                     self.assertEqual(fill_rgb(styles, annual, f"AL{row}"), expected_colour)
                 self.assertEqual(cell(annual, "A40").find("x:is/x:t", NS).text,
-                                 "Unfall · U (h)")
+                                 "U = Unfall (h)")
                 self.assertEqual(cell(annual, "B40").find("x:f", NS).text, "Januar!P39")
                 self.assertIsNone(annual.find(".//x:row[@r='42']", NS).get("hidden"))
                 self.assertEqual(annual.find(".//x:row[@r='43']", NS).get("hidden"), "1")
@@ -159,9 +217,9 @@ class TimesheetExcelTests(unittest.TestCase):
                 settings = ET.fromstring(exported.read("xl/worksheets/sheet1.xml"))
                 self.assertEqual(cell(settings, "C2").find("x:v", NS).text, "2026")
                 self.assertEqual(cell(settings, "C3").find("x:is/x:t", NS).text, "Max Muster")
-                expected_codes = ["F", "K", "U", "M", "H"]
+                expected_codes = ["F", "K", "U", "M", "H", "Z"]
                 self.assertEqual([cell(settings, f"B{row}").find("x:is/x:t", NS).text
-                                  for row in range(20, 25)], expected_codes)
+                                  for row in range(20, 26)], expected_codes)
                 self.assertEqual(cell(settings, "A23").find("x:is/x:t", NS).text,
                                  "Andere begründete Minderzeit")
                 october_xml = exported.read("xl/worksheets/sheet15.xml").decode("utf-8")
@@ -189,8 +247,35 @@ class TimesheetExcelTests(unittest.TestCase):
             {"day": "2026-02-06", "worked_minutes": 0, "code": "T"},
         ]
         self.assertEqual(monthly_summary(records, 2026, 2), {
-            "overtime": 75, "vacation": 525, "sick": 225, "accident": 0, "other": 45,
+            "worked": 1875, "overtime": 75, "vacation": 525, "sick": 225, "accident": 0,
+            "other": 45, "overtime_taken": 0, "holiday": 0,
         })
+
+    def test_export_recognizes_overtime_notes_and_preserves_actual_hours(self):
+        employee = {"first_name": "Max", "last_name": "Muster", "code": "AST-999"}
+        records = [
+            {"day": "2026-01-08", "worked_minutes": 465, "code": "", "note": "Keine Überzeit eingezogen"},
+            {"day": "2026-01-09", "worked_minutes": 375, "code": "", "note": "Überzeit eingezogen"},
+            {"day": "2026-01-12", "worked_minutes": 60, "code": "M", "note": "1 h ÜBERZEIT eingezogen"},
+            {"day": "2026-01-13", "worked_minutes": 240, "code": "K", "note": "Krankheit"},
+            {"day": "2026-01-14", "worked_minutes": 90, "code": "Z", "note": "Überzeit eingezogen"},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "export.xlsm"
+            export_timesheet(target, employee, 2026, records)
+            with zipfile.ZipFile(target) as exported:
+                january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
+                annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
+        for ref in ("J12", "J15", "J17"):
+            self.assertEqual(cell(january, ref).findtext("x:is/x:t", namespaces=NS), "Z")
+        self.assertEqual(cell(january, "J16").findtext("x:is/x:t", namespaces=NS), "K")
+        self.assertIsNone(cell(january, "J11").findtext("x:is/x:t", namespaces=NS))
+        for sheet, values in (
+            (january, {"D12": 2, "K12": 6.25, "P38": 4, "P40": 0, "P41": 4.5, "P43": 168.5}),
+            (annual, {"AL39": 4, "AL47": 4.5, "AL45": 168.5}),
+        ):
+            for ref, value in values.items():
+                self.assertEqual(float(cell(sheet, ref).findtext("x:v", namespaces=NS)), value)
 
     def test_sickness_summary_adds_entered_absence_hours(self):
         records = [
@@ -264,6 +349,7 @@ class TimesheetExcelTests(unittest.TestCase):
                 self.assertEqual(cell(annual, "A44").find("x:is/x:t", NS).text,
                                  "Ferienkontingent ab Eintritt 15.05.2026 (h)")
                 self.assertAlmostEqual(float(cell(annual, "AL44").find("x:v", NS).text), expected / 100)
+                self.assertAlmostEqual(float(cell(annual, "AL45").find("x:v", NS).text), expected / 100)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFrame, QStack
 from .widgets import Page, Table, Metric, Disclosure, label, button, combo, line, selection_bar, guarded, confirm
 from .pages import Receivables, SettingsPage, SalaryPage, save_path, PdfPreview
 from .dialogs import EmployeeDialog, InvoiceDialog, TimeRecordDialog, BulkTimeDialog, ManualReminderDialog
-from .domain import (TIME_CODES, chf, number, display_date, effective_work_minutes,
+from .domain import (TIME_CODES, is_military_note, chf, number, display_date, effective_work_minutes,
                      target_work_minutes, worked_minutes,
                      vacation_target)
 from .documents import report_pdf
@@ -525,6 +525,13 @@ class TimeWorkspace(Page):
         return f"{minutes / 60:.2f} h" if minutes is not None else "–"
 
     @staticmethod
+    def _reason(record):
+        code = record["code"]
+        if code == "M" and is_military_note(record.get("note")):
+            return "Militärdienst"
+        return TIME_CODES.get(code, code)
+
+    @staticmethod
     def _difference(minutes):
         sign = "+" if minutes >= 0 else "−"
         return f"{sign}{abs(minutes) / 60:.2f} h"
@@ -579,7 +586,7 @@ class TimeWorkspace(Page):
             difference = "–" if not scheduled and not worked else self._difference(worked - scheduled)
             rows.append([display_date(record["day"]), weekdays[day_value.weekday()], self._duration(entered),
                          self._duration(worked), self._duration(scheduled), difference,
-                         TIME_CODES.get(record["code"], record["code"]), record.get("rapport_number", ""),
+                         self._reason(record), record.get("rapport_number", ""),
                          record["note"]])
         self.table.populate(rows, [record["id"] for record in self.current_records], [2, 3])
         self.cards[0].set(self._duration(total))
@@ -651,14 +658,15 @@ class TimeWorkspace(Page):
                 display_date(record["day"]), weekdays[day_value.weekday()],
                 f"{entered / 60:.2f} h", f"{worked / 60:.2f} h", f"{scheduled / 60:.2f} h",
                 self._difference(worked - scheduled),
-                TIME_CODES.get(record["code"], record["code"]), record.get("rapport_number", ""), record["note"],
+                self._reason(record), record.get("rapport_number", ""), record["note"],
             ])
-        totals = {key: 0 for key in ("overtime", "vacation", "sick", "accident", "other")}
+        totals = {key: 0 for key in ("worked", "overtime", "vacation", "sick", "accident", "other", "overtime_taken", "holiday")}
         for month in range(1, 13):
             for key, value in monthly_summary(self.current_records, year, month).items():
                 totals[key] += value
         hours = lambda value: f"{value / 60:.2f} h"
-        summary = (f"Überstunden {hours(totals['overtime'])} · Ferien/Freizeit {hours(totals['vacation'])} · "
+        summary = (f"Gearbeitet {hours(totals['worked'])} · Überstunden {hours(totals['overtime'])} · "
+                   f"Ferien {hours(totals['vacation'])} · Überzeit bezogen {hours(totals['overtime_taken'])} · "
                    f"Krankheit {hours(totals['sick'])} · Unfall {hours(totals['accident'])} · "
                    f"Übrige Minderzeit {hours(totals['other'])} · "
                    f"Ferien-Soll {vacation_target(self.employee, year, self.employment_start()) / 100:.2f} h")
