@@ -657,7 +657,9 @@ def _remove_legacy_monthly_summary(xml: str) -> str:
 
 def _simplify_annual_summary(xml: str, year: int, vacation_hours: float,
                              monthly_summaries: dict, vacation_balances: dict,
-                             employment_start=None) -> str:
+                             employment_start: date | None = None) -> str:
+    year_start = date(year, 1, 1)
+    start_of_entitlement = max(year_start, employment_start or year_start)
     labels = {
         36: "Tatsächlich gearbeitet (h)",
         37: "Überstunden erarbeitet (h)",
@@ -666,9 +668,7 @@ def _simplify_annual_summary(xml: str, year: int, vacation_hours: float,
         40: "F = Ferien bezogen (h)",
         41: "K = Krankheit (h)",
         42: "U = Unfall (h)",
-        44: (f"Ferienkontingent ab Eintritt {date.fromisoformat(employment_start).strftime('%d.%m.%Y')} (h)"
-             if isinstance(employment_start, str) and employment_start else
-             f"Ferienkontingent 01.01.-31.12.{year} (h)"),
+        44: f"Ferienkontingent ab {start_of_entitlement:%d.%m.%Y} (h)",
         45: "Feriensaldo Monatsende (h)",
         46: "H = Feiertag / verkürzter Tag (h)",
         47: "M = Begründete Minderzeit (h)",
@@ -953,7 +953,7 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
     annual_name = "xl/worksheets/sheet18.xml"
     annual = members[annual_name].decode("utf-8")
     annual = _simplify_annual_summary(annual, year, annual_vacation_hours, monthly_summaries,
-                                      vacation_balances, employment_start)
+                                      vacation_balances, start)
     annual = _remove_annual_calendar_formatting(annual)
     annual = _widen_annual_hour_columns(annual)
     annual = _set_row_heights(annual, {1: 24, 2: 20, 3: 24,
