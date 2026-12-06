@@ -18,7 +18,7 @@ from ast_app.database import Database
 from ast_app.central_sync import CentralSyncSessionExpired, CentralSyncUnavailable
 from ast_app.demo import seed_demo
 from ast_app.window import MainWindow
-from ast_app.experience import timesheet_filename
+from ast_app.experience import TimeWorkspace, timesheet_filename
 from ast_app.dialogs import (EmployeeDialog, CustomerDialog, InvoiceDialog, EntryDialog, PeriodDialog,
                              SalaryDialog, PaymentDialog, TimeRecordDialog, BulkTimeDialog, ManualReminderDialog)
 from ast_app.theme import apply_theme
@@ -167,6 +167,32 @@ class UiTests(unittest.TestCase):
         employee = {"last_name": "von Muster", "first_name": "Anna Maria"}
         self.assertEqual(timesheet_filename(employee, 2027),
                          "Stundennachweis_2027_von_Muster_Anna_Maria.xlsm")
+
+    def test_timesheet_hire_date_applies_only_in_the_selected_hire_year(self):
+        employee = self.db.employees()[0]
+        key = employee["id"]
+        self.db.save_employee({**employee, "hired": "2025-05-26"}, key)
+        for workday in ("2024-05-06", "2025-05-05", "2025-05-26", "2026-01-05"):
+            self.db.save_time_records([{"employee_id": key, "day": workday, "worked_minutes": 525}], True)
+        page = TimeWorkspace(self.db, lambda: None, lambda: None)
+        page.show_person(key)
+
+        for year, workday in ((2024, "2024-05-06"), (2026, "2026-01-05")):
+            page.year.setCurrentIndex(page.year.findData(year))
+            self.assertTrue(page.use_hired.isHidden())
+            self.assertIsNone(page.employment_start())
+            self.assertIn(workday, {record["day"] for record in page.current_records})
+
+        page.year.setCurrentIndex(page.year.findData(2025))
+        self.assertFalse(page.use_hired.isHidden())
+        self.assertTrue(page.use_hired.isChecked())
+        self.assertEqual(page.employment_start(), "2025-05-26")
+        days = {record["day"] for record in page.current_records}
+        self.assertIn("2025-05-26", days)
+        self.assertNotIn("2025-05-05", days)
+        page.use_hired.setChecked(False)
+        self.assertIsNone(page.employment_start())
+        self.assertIn("2025-05-05", {record["day"] for record in page.current_records})
 
     def test_timesheet_excel_and_pdf_buttons_create_files(self):
         window = MainWindow(self.db, True)

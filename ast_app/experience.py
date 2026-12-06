@@ -492,6 +492,7 @@ class TimeWorkspace(Page):
         row.addWidget(self.year)
         self.use_hired = QCheckBox("Eintrittsdatum berücksichtigen")
         self.use_hired.setChecked(True)
+        self.use_hired.hide()
         self.use_hired.setToolTip("Ignoriert frühere Tage und berechnet Sollstunden und Ferienanspruch ab dem Eintritt.")
         row.addWidget(self.use_hired)
         row.addStretch()
@@ -537,16 +538,20 @@ class TimeWorkspace(Page):
         return f"{sign}{abs(minutes) / 60:.2f} h"
 
     def show_person(self, key):
+        previous_id = self.employee["id"] if self.employee else None
         self.employee = self.db.employee(key)
         if not self.employee:
             return
         self.title_label.setText(self.employee["first_name"] + " " + self.employee["last_name"])
         self.subtitle_label.setText("Stundennachweis · Personal-Nr. " + self.employee["code"])
         hired = str(self.employee.get("hired") or "").strip()
-        self.use_hired.setVisible(bool(hired))
-        if hired:
-            self.use_hired.setText(f"Eintritt ab {display_date(hired)} berücksichtigen")
         years = {int(r["day"][:4]) for r in self.db.time_records(key)} | {date.today().year}
+        if hired:
+            years.add(date.fromisoformat(hired).year)
+        if key != previous_id:
+            self.use_hired.blockSignals(True)
+            self.use_hired.setChecked(True)
+            self.use_hired.blockSignals(False)
         selected = self.year.currentData()
         self.year.blockSignals(True)
         self.year.clear()
@@ -556,15 +561,25 @@ class TimeWorkspace(Page):
         self.year.blockSignals(False)
         self.refresh()
 
-    def employment_start(self):
-        if not self.employee or not self.use_hired.isChecked():
+    def hire_date_in_selected_year(self):
+        if not self.employee:
             return None
-        return str(self.employee.get("hired") or "").strip() or None
+        hired = str(self.employee.get("hired") or "").strip()
+        if hired and date.fromisoformat(hired).year == self.year.currentData():
+            return hired
+        return None
+
+    def employment_start(self):
+        return self.hire_date_in_selected_year() if self.use_hired.isChecked() else None
 
     def refresh(self):
         if not self.employee:
             return
         year = self.year.currentData()
+        hired = self.hire_date_in_selected_year()
+        self.use_hired.setVisible(bool(hired))
+        if hired:
+            self.use_hired.setText(f"Eintritt ab {display_date(hired)} berücksichtigen")
         self.current_records = self.db.time_records(self.employee["id"], year)
         employment_start = self.employment_start()
         if employment_start:
