@@ -91,7 +91,7 @@ def export_timesheet_pdf(destination, employee, year, records, company="", emplo
     with tempfile.TemporaryDirectory(prefix="ast-timesheet-") as scratch:
         folder = Path(scratch)
         workbook = export_timesheet(folder / "Stundennachweis.xlsm", employee, year, records, company,
-                                    employment_start, month=month)
+                                    employment_start, month=month, print_layout=True)
         with PdfWriter() as writer:
             for sheet in _print_excel_sheets(workbook, folder, month):
                 writer.append(sheet, import_outline=False)

@@ -210,6 +210,10 @@ class UiTests(unittest.TestCase):
         def print_sheets(workbook, folder, month):
             self.assertTrue(workbook.is_file())
             self.assertIsNone(month)
+            with ZipFile(workbook) as archive:
+                sheet = ET.fromstring(archive.read("xl/worksheets/sheet6.xml"))
+            self.assertEqual(sheet.find(".//{*}row[@r='4']").get("ht"), "12")
+            self.assertGreater(float(sheet.find(".//{*}col[@min='15']").get("width")), 34)
             return [report_pdf(folder / "page.pdf", "Excel-Druck", "Test", ["Tag"], [["Montag"]], "")]
 
         with (patch("ast_app.experience.save_path", side_effect=[str(excel_path), str(pdf_path)]),
@@ -221,6 +225,9 @@ class UiTests(unittest.TestCase):
             workspace.export_pdf()
         self.assertTrue(excel_path.is_file())
         self.assertTrue(pdf_path.is_file())
+        with ZipFile(excel_path) as archive:
+            sheet = ET.fromstring(archive.read("xl/worksheets/sheet6.xml"))
+        self.assertEqual(sheet.find(".//{*}row[@r='4']").get("ht"), "20")
         self.assertGreater(pdf_path.stat().st_size, 1000)
         trusted.assert_called_once_with(excel_path.parent)
 

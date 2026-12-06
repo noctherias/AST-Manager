@@ -224,6 +224,18 @@ def _widen_annual_hour_columns(xml: str) -> str:
     return re.sub(r'<col\b[^>]*/>', adjust, xml)
 
 
+def _widen_print_columns(xml: str, last_column: int, factor: float) -> str:
+    def adjust(match):
+        tag = match[0]
+        last = int(re.search(r'\bmax="(\d+)"', tag)[1])
+        if last > last_column or 'hidden="1"' in tag:
+            return tag
+        return re.sub(r'\bwidth="([^"]+)"',
+                      lambda width: f'width="{float(width[1]) * factor:.4f}"', tag)
+
+    return re.sub(r'<col\b[^>]*/>', adjust, xml)
+
+
 def _use_direct_hours_formula(xml: str, year=None, month=None, employment_start=None) -> str:
     """Use one hours input with an unambiguous meaning for every reason."""
     for row in range(4, 35):
@@ -701,7 +713,7 @@ def _vba_hash(members: dict[str, bytes]) -> str | None:
 
 
 def export_timesheet(destination, employee: dict, year: int, records: list[dict], company="",
-                     employment_start=None, *, month: int | None = None) -> Path:
+                     employment_start=None, *, month: int | None = None, print_layout=False) -> Path:
     """Export one employee/year into the original macro-enabled template."""
     year = int(year)
     if year < 1900 or year > 2200:
@@ -925,9 +937,17 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
         xml = _replace_cell(xml, "K43", "Feriensaldo am Monatsende (h)", "string")
         xml = _replace_formula_cell(xml, "P43", f"ROUND({opening_vacation}-P39+P38,12)",
                                     vacation_balances[month])
-        xml = _set_row_heights(xml, {1: 24, 2: 20, 3: 34,
-                                     **{row: 20 for row in range(4, 35)},
-                                     **{row: 22 for row in range(36, 46)}})
+        if print_layout:
+            # A denser table uses more landscape width when Excel fits the
+            # full month, including its summary, on one page.
+            xml = _widen_print_columns(xml, 16, 1.16)
+            xml = _set_row_heights(xml, {1: 22, 2: 18, 3: 32, 35: 8,
+                                         **{row: 12 for row in range(4, 35)},
+                                         **{row: 13 for row in range(36, 46)}})
+        else:
+            xml = _set_row_heights(xml, {1: 24, 2: 20, 3: 34,
+                                         **{row: 20 for row in range(4, 35)},
+                                         **{row: 22 for row in range(36, 46)}})
         xml = styles.apply(xml, _monthly_time_cells())
         xml = styles.apply_colored(
             xml,
@@ -955,8 +975,10 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
     annual = _annual_reason_codes(annual, year, by_day, holidays, start)
     annual = _remove_annual_calendar_formatting(annual)
     annual = _widen_annual_hour_columns(annual)
+    if print_layout:
+        annual = _widen_print_columns(annual, 38, 1.15)
     annual = _set_row_heights(annual, {1: 24, 2: 20, 3: 24,
-                                       **{row: 20 for row in range(4, 35)},
+                                       **dict.fromkeys(range(4, 35), 21 if print_layout else 20),
                                        **{row: 22 for row in range(35, 49)}})
     annual = styles.apply(annual, _annual_time_cells())
     annual = styles.apply_colored(
