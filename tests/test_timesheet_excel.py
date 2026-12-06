@@ -291,27 +291,36 @@ class TimesheetExcelTests(unittest.TestCase):
             for ref, value in values.items():
                 self.assertEqual(float(cell(sheet, ref).findtext("x:v", namespaces=NS)), value)
 
-    def test_sickness_summary_adds_entered_absence_hours(self):
+    def test_sickness_counts_absence_hours_without_reducing_running_balance(self):
         records = [
+            {"day": "2025-10-07", "worked_minutes": 585, "code": ""},
             {"day": "2025-10-08", "worked_minutes": 0, "code": "K"},
             {"day": "2025-10-09", "worked_minutes": 240, "code": "K"},
+            {"day": "2025-10-10", "worked_minutes": 495, "code": "K"},
         ]
-        self.assertEqual(monthly_summary(records, 2025, 10)["sick"], 240)
+        self.assertEqual(monthly_summary(records, 2025, 10)["sick"], 735)
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "october.xlsm"
             export_timesheet(target, {"first_name": "Max", "last_name": "Muster",
                                       "code": "AST-999"}, 2025, records, "AST Elektro AG")
             with zipfile.ZipFile(target) as exported:
                 october = ET.fromstring(exported.read("xl/worksheets/sheet15.xml"))
+                november = ET.fromstring(exported.read("xl/worksheets/sheet16.xml"))
                 annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
-                self.assertAlmostEqual(float(cell(october, "P40").find("x:v", NS).text), 4.0)
+                self.assertAlmostEqual(float(cell(october, "P40").find("x:v", NS).text), 12.25)
                 self.assertEqual(cell(october, "P40").find("x:f", NS).text,
                                  'SUMIF(J4:J34,"K",D4:D34)')
                 self.assertAlmostEqual(float(cell(october, "K11").find("x:v", NS).text), 8.75)
                 self.assertAlmostEqual(float(cell(october, "K12").find("x:v", NS).text), 4.75)
-                self.assertAlmostEqual(float(cell(october, "M12").find("x:v", NS).text), -4.0)
-                self.assertAlmostEqual(float(cell(annual, "AC41").find("x:v", NS).text), 4.0)
-                self.assertAlmostEqual(float(cell(annual, "AL41").find("x:v", NS).text), 4.0)
+                self.assertEqual(float(cell(october, "K13").findtext("x:v", namespaces=NS)), 0)
+                for row in (11, 12, 13):
+                    self.assertIn(f'J{row}="K"', cell(october, f"M{row}").findtext("x:f", namespaces=NS))
+                    self.assertEqual(float(cell(october, f"M{row}").findtext("x:v", namespaces=NS)), 0)
+                    self.assertEqual(float(cell(october, f"P{row}").findtext("x:v", namespaces=NS)), 1)
+                self.assertEqual(float(cell(november, "F36").findtext("x:v", namespaces=NS)), 1)
+                self.assertEqual(float(cell(annual, "AL45").findtext("x:v", namespaces=NS)), 174)
+                self.assertAlmostEqual(float(cell(annual, "AC41").find("x:v", NS).text), 12.25)
+                self.assertAlmostEqual(float(cell(annual, "AL41").find("x:v", NS).text), 12.25)
                 package = b"\n".join(exported.read(name) for name in exported.namelist()
                                      if name.endswith((".xml", ".rels")))
                 for marker in (b"#REF!", b"#VALUE!", b"#N/A"):
