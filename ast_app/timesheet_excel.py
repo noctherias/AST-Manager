@@ -612,7 +612,7 @@ def _write_monthly_summary(xml: str, summary: dict[str, int]) -> str:
     rows = (
         (36, "Überstunden geleistet · automatisch (h)", "overtime",
          'SUMPRODUCT((K4:K34>L4:L34)*(K4:K34-L4:L34))'),
-        (37, "Ferien · F (h)", "vacation", 'SUMIF(J4:J34,"F",D4:D34)'),
+        (37, "Bezogene Ferien · F (h)", "vacation", 'SUMIF(J4:J34,"F",D4:D34)'),
         (38, "Krankheit · K (h)", "sick", 'SUMIF(J4:J34,"K",D4:D34)'),
         (39, "Unfall · U (h)", "accident", 'SUMIF(J4:J34,"U",D4:D34)'),
         (40, "Andere begründete Minderzeit · M (h)", "other", 'SUMIF(J4:J34,"M",D4:D34)'),
@@ -620,8 +620,8 @@ def _write_monthly_summary(xml: str, summary: dict[str, int]) -> str:
     for row, title, key, formula in rows:
         xml = _replace_formula_cell(xml, f"K{row}", f'"{title}"', title, "string")
         xml = _replace_formula_cell(xml, f"P{row}", formula, _decimal_hours(summary[key]))
-    xml = _replace_cell(xml, "K41", "Kürzel: F Ferien · K Krankheit · U Unfall · M begründete Minderzeit (z. B. Militär)", "string")
-    xml = _replace_cell(xml, "K42", "H Feiertag (auch für verkürzte Arbeitstage)", "string")
+    xml = _replace_cell(xml, "K41", "F = Ferien   |   K = Krankheit   |   U = Unfall", "string")
+    xml = _replace_cell(xml, "K42", "M = Begründete Minderzeit (z. B. Militär)   |   H = Feiertag", "string")
     return xml
 
 
@@ -638,24 +638,27 @@ def _remove_legacy_monthly_summary(xml: str) -> str:
 
 
 def _simplify_annual_summary(xml: str, year: int, vacation_hours: float,
-                             records: list[dict], employment_start=None) -> str:
+                             monthly_summaries: dict, vacation_balances: dict,
+                             employment_start=None) -> str:
     labels = {
         37: "Überstunden · automatisch (h)",
-        38: "Ferien · F (h)",
-        39: "Krankheit · K (h)",
-        40: "Unfall · U (h)",
-        41: "Andere begründete Minderzeit · M (h)",
+        38: "F = Ferien bezogen (h)",
+        39: "K = Krankheit (h)",
+        40: "U = Unfall (h)",
+        41: "M = Begründete Minderzeit (h)",
         42: "Abwesenheit (h)",
         44: (f"Ferienkontingent ab Eintritt {date.fromisoformat(employment_start).strftime('%d.%m.%Y')} (h)"
              if isinstance(employment_start, str) and employment_start else
              f"Ferienkontingent 01.01.-31.12.{year} (h)"),
+        45: "Feriensaldo Monatsende (h)",
+        46: "H = Feiertag / verkürzter Tag",
     }
     for row, title in labels.items():
         xml = _replace_cell(xml, f"A{row}", title, "string")
     summary_columns = ("B", "E", "H", "K", "N", "Q", "T", "W", "Z", "AC", "AF", "AI")
     annual_totals = {key: 0 for key in ("overtime", "vacation", "sick", "accident", "other")}
     for month_index, (column, sheet_name) in enumerate(zip(summary_columns, MONTH_NAMES), 1):
-        summary = monthly_summary(records, year, month_index)
+        summary = monthly_summaries[month_index]
         for key, value in summary.items():
             annual_totals[key] += value
         xml = _replace_cached_value(
@@ -677,6 +680,9 @@ def _simplify_annual_summary(xml: str, year: int, vacation_hours: float,
         # The entitlement belongs to the complete employment year. Splitting
         # it evenly across months suggests a monthly claim that does not exist.
         xml = _replace_cell(xml, f"{column}44", None)
+        xml = _replace_formula_cell(xml, f"{column}45", f"'{sheet_name}'!P43",
+                                    vacation_balances[month_index])
+        xml = _replace_cell(xml, f"{column}46", None)
     annual_values = {
         37: annual_totals["overtime"], 38: annual_totals["vacation"],
         39: annual_totals["sick"], 40: annual_totals["accident"],
@@ -694,8 +700,10 @@ def _simplify_annual_summary(xml: str, year: int, vacation_hours: float,
     xml = _replace_formula_cell(xml, "AL43", "SUM(B43:AK43)", 0)
     xml = _replace_formula_cell(xml, "AL44", format(vacation_hours, ".15g"),
                                 format(vacation_hours, ".15g"))
+    xml = _replace_formula_cell(xml, "AL45", "ROUND(AL44-AL38,2)", vacation_balances[12])
+    xml = _replace_cell(xml, "AL46", None)
     xml = _hide_rows(xml, 43, 43)
-    return _hide_rows(xml, 45, 50)
+    return _hide_rows(xml, 47, 50)
 
 
 def _vba_hash(members: dict[str, bytes]) -> str | None:
@@ -805,6 +813,9 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
                if not start or date.fromisoformat(record["day"]) >= start]
     by_day = {date.fromisoformat(r["day"]): r for r in records if date.fromisoformat(r["day"]).year == year}
     annual_vacation_hours = vacation_target(employee, year, employment_start) / 100
+    monthly_summaries = {month: monthly_summary(records, year, month) for month in MONTH_SHEETS}
+    vacation_balances = {}
+    vacation_used = 0
     # One restrained palette is used in the month and annual summaries. This
     # prevents the same colour from meaning two different categories.
     fill_overtime = styles.fill_id("FFDDF3E4")
@@ -879,7 +890,8 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
             xml = _replace_formula_cell(xml, f"P{row}",
                                         f"ROUND(F36+SUM(M$4:M{row}),14)",
                                         _decimal_hours(running_minutes))
-        xml = _write_monthly_summary(xml, monthly_summary(records, year, month))
+        summary = monthly_summaries[month]
+        xml = _write_monthly_summary(xml, summary)
         xml = _replace_formula_cell(xml, "F37", "SUM(L4:L34)",
                                     _decimal_hours(monthly_target_minutes(year, month, employment_start)))
         # Carry forward only the variance of days actually recorded in AST.
@@ -889,9 +901,16 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
                                     _decimal_hours(running_minutes))
         carry_minutes = running_minutes
         xml = _remove_legacy_monthly_summary(xml)
+        vacation_used += summary["vacation"]
+        vacation_balances[month] = round(annual_vacation_hours - vacation_used / 60, 2)
+        opening_vacation = (f"'{previous_sheet}'!P43" if previous_sheet
+                            else "'Jahresübersicht'!$AL$44")
+        xml = _replace_cell(xml, "K43", "Feriensaldo am Monatsende (h)", "string")
+        xml = _replace_formula_cell(xml, "P43", f"ROUND({opening_vacation}-P37,2)",
+                                    vacation_balances[month])
         xml = _set_row_heights(xml, {1: 24, 2: 20, 3: 34,
                                      **{row: 20 for row in range(4, 35)},
-                                     **{row: 22 for row in range(36, 43)}})
+                                     **{row: 22 for row in range(36, 44)}})
         xml = styles.apply(xml, _monthly_time_cells())
         xml = styles.apply_colored(
             xml,
@@ -906,19 +925,20 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
             xml,
             [(f"J{row}", "0", 0) for row in range(36, 48)]
             + [(f"{column}{row}", "0", 0)
-               for row in range(41, 48) for column in ("K", "P")],
+               for row in (41, 42, 44, 45, 46, 47) for column in ("K", "P")]
+            + [("K43", "0", fill_vacation), ("P43", BALANCE_FORMAT_ID, fill_vacation)],
         )
         members[xml_name] = xml.encode("utf-8")
 
     annual_name = "xl/worksheets/sheet18.xml"
     annual = members[annual_name].decode("utf-8")
-    annual = _simplify_annual_summary(annual, year, annual_vacation_hours, records,
-                                      employment_start)
+    annual = _simplify_annual_summary(annual, year, annual_vacation_hours, monthly_summaries,
+                                      vacation_balances, employment_start)
     annual = _remove_annual_calendar_formatting(annual)
     annual = _widen_annual_hour_columns(annual)
     annual = _set_row_heights(annual, {1: 24, 2: 20, 3: 24,
                                        **{row: 20 for row in range(4, 35)},
-                                       **{row: 22 for row in range(35, 43)}})
+                                       **{row: 22 for row in range(35, 47)}})
     annual = styles.apply(annual, _annual_time_cells())
     annual = styles.apply_colored(
         annual,
@@ -943,7 +963,11 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
         + [("A42", "0", fill_total)]
         + [(f"{column}42", TIME_FORMAT_ID, fill_total) for column in annual_summary_columns]
         + [("A44", "0", fill_vacation)]
-        + [(f"{column}44", TIME_FORMAT_ID, fill_vacation) for column in annual_summary_columns],
+        + [(f"{column}44", TIME_FORMAT_ID, fill_vacation) for column in annual_summary_columns]
+        + [("A45", "0", fill_vacation)]
+        + [(f"{column}45", BALANCE_FORMAT_ID, fill_vacation) for column in annual_summary_columns]
+        + [("A46", "0", fill_holiday)]
+        + [(f"{column}46", "0", 0) for column in annual_summary_columns],
     )
     members[annual_name] = annual.encode("utf-8")
     members["xl/styles.xml"] = styles.finish().encode("utf-8")
