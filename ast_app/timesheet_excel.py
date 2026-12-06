@@ -18,8 +18,8 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 from .documents import resource_path
-from .domain import (ABSENCE_TIME_CODES, effective_work_minutes, time_record_code, scheduled_work_minutes,
-                     vacation_target, worked_minutes)
+from .domain import (ABSENCE_TIME_CODES, MILITARY_NOTES, effective_work_minutes, is_military_note,
+                     is_military_record, time_record_code, scheduled_work_minutes, vacation_target, worked_minutes)
 
 
 MONTH_SHEETS = {month: f"xl/worksheets/sheet{month + 5}.xml" for month in range(1, 13)}
@@ -243,7 +243,9 @@ def _use_direct_hours_formula(xml: str, year=None, month=None, employment_start=
             target = (f'IF(A{row}<DATE({start.year},{start.month},{start.day}),0,'
                       f'{target})')
         absence = ",".join(f'J{row}="{code}"' for code in sorted(ABSENCE_TIME_CODES))
-        actual = (f'IF(A{row}="",0,IF(OR({absence}),'
+        note = f'TRIM(LEFT(O{row},FIND(":",O{row}&":")-1))'
+        military = ",".join(f'{note}="{label}"' for label in MILITARY_NOTES)
+        actual = (f'IF(OR(A{row}="",AND(J{row}="M",OR({military}))),0,IF(OR({absence}),'
                   f'MAX(0,L{row}-IF(D{row}="",0,D{row})),IF(D{row}="",0,D{row})))')
         xml = _replace_formula_cell(xml, f"L{row}", target, 0)
         xml = _replace_formula_cell(xml, f"K{row}", actual, 0)
@@ -589,7 +591,8 @@ def _interpret_overtime_note(record: dict, day: date, holidays: set[date]) -> di
     """Convert explicitly noted overtime drawdown to the export's absence hours."""
     code = time_record_code(record)
     note = " ".join(str(record.get("note") or "").casefold().split())
-    if code not in ("", "F", "M") or not re.search(r"\b(?:überzeit|ueberzeit) eingezogen\b", note):
+    if (is_military_record(record) or code not in ("", "F", "M")
+            or not re.search(r"\b(?:überzeit|ueberzeit) eingezogen\b", note)):
         return record
     if re.search(r"\b(?:keine|nicht) (?:überzeit|ueberzeit) eingezogen\b", note):
         return record
@@ -623,7 +626,7 @@ def monthly_summary(records: list[dict], year: int, month: int) -> dict[str, int
         if actual > scheduled:
             result["overtime"] += actual - scheduled
         if code in reason_keys:
-            result[reason_keys[code]] += entered
+            result[reason_keys[code]] += scheduled if is_military_record(record) else entered
     return result
 
 
@@ -635,7 +638,8 @@ def _write_monthly_summary(xml: str, summary: dict[str, int]) -> str:
         (39, "Bezogene Ferien · F (h)", "vacation", 'SUMIF(J4:J34,"F",D4:D34)'),
         (40, "Krankheit · K (h)", "sick", 'SUMIF(J4:J34,"K",D4:D34)'),
         (41, "Unfall · U (h)", "accident", 'SUMIF(J4:J34,"U",D4:D34)'),
-        (42, "Begründete Minderzeit, z. B. Militär · M (h)", "other", 'SUMIF(J4:J34,"M",D4:D34)'),
+        (42, "Begründete Minderzeit, z. B. Militär · M (h)", "other",
+         'SUMIF(J4:J34,"M",L4:L34)-SUMIF(J4:J34,"M",K4:K34)'),
         (44, "Tatsächlich gearbeitet (h)", "worked", "SUM(K4:K34)"),
         (45, "Feiertag / verkürzter Tag · H (h)", "holiday", 'SUMIF(J4:J34,"H",D4:D34)'),
     )
@@ -875,7 +879,10 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
                 continue
             xml = _replace_cell(xml, f"D{row}", _decimal_hours(worked_minutes(record)))
             xml = _replace_cell(xml, f"J{row}", time_record_code(record), "string")
-            xml = _replace_cell(xml, f"O{row}", record.get("note", ""), "string")
+            note = record.get("note") or ""
+            if is_military_record(record) and not is_military_note(note):
+                note = f"Militärdienst: {note}" if note else "Militärdienst"
+            xml = _replace_cell(xml, f"O{row}", note, "string")
         previous_sheet = MONTH_NAMES[month - 2] if month > 1 else None
         if previous_sheet:
             xml = _replace_formula_cell(xml, "F36", f"{previous_sheet}!F40",

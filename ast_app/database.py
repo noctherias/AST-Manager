@@ -8,7 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from .domain import (ABSENCE_TIME_CODES, KINDS, TIME_CODES, MILITARY_REASON, is_military_note, time_record_code,
+from .domain import (ABSENCE_TIME_CODES, KINDS, TIME_CODES, is_military_record, is_military_note, time_record_code,
                      iso, invoice_state, normalize_time_code, period_balance,
                      salary_totals, scheduled_work_minutes, worked_minutes)
 
@@ -390,11 +390,14 @@ class Database:
                   "worked_minutes", "code", "rapport_number", "note")
         d = {name: data.get(name) for name in fields}
         d["day"] = iso(d["day"])
-        military = normalize_time_code(d.get("code")) == MILITARY_REASON
         d["rapport_number"] = str(d.get("rapport_number") or "").strip()
         d["note"] = str(d.get("note") or "").strip()
-        if military and not is_military_note(d["note"]):
-            d["note"] = f"Militärdienst: {d['note']}" if d["note"] else "Militärdienst"
+        if is_military_record(d):
+            if not is_military_note(d["note"]):
+                d["note"] = f"Militärdienst: {d['note']}" if d["note"] else "Militärdienst"
+            # Preserve absence minutes for older apps on the same shared data.
+            d.update(worked_minutes=scheduled_work_minutes(d["day"]), start_1=None, end_1=None,
+                     start_2=None, end_2=None, break_minutes=0)
         d["code"] = time_record_code(d)
         d["break_minutes"] = int(d.get("break_minutes") or 0)
         valid_codes = set(TIME_CODES)

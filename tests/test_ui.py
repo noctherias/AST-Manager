@@ -433,7 +433,10 @@ class UiTests(unittest.TestCase):
         dialog.fields["start_day"].setDate(QDate(2026, 1, 5))
         dialog.fields["end_day"].setDate(QDate(2026, 1, 9))
         reason = dialog.fields["code"]
+        dialog.regular.setChecked(False)
         reason.setCurrentIndex(reason.findData("MIL"))
+        self.assertIn("0.00 h", dialog.automatic_hours.text())
+        self.assertFalse(dialog.regular.isEnabled())
         dialog.overwrite.setChecked(True)
         dialog.submit()
         self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
@@ -441,6 +444,16 @@ class UiTests(unittest.TestCase):
                 if "2026-01-05" <= row["day"] <= "2026-01-09"]
         self.assertEqual(len(rows), 5)
         self.assertTrue(all(row["code"] == "M" and row["note"] == "Militärdienst" for row in rows))
+        self.assertEqual(sum(row["worked_minutes"] for row in rows), 2595)
+
+        friday = next(row for row in rows if row["day"] == "2026-01-09")
+        daily = TimeRecordDialog(None, self.db, employee, friday)
+        self.assertEqual(daily.fields["code"].currentData(), "MIL")
+        self.assertEqual(daily.hours.value(), 0)
+        self.assertFalse(daily.hours.isEnabled())
+        daily.submit()
+        self.assertEqual(daily.result(), QDialog.DialogCode.Accepted)
+        self.assertEqual(self.db.one("SELECT worked_minutes FROM time_records WHERE id=?", (friday["id"],))["worked_minutes"], 495)
 
     def test_bulk_time_dialog_uses_shorter_friday(self):
         employee = self.db.employees()[0]

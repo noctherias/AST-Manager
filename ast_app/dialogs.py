@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QWidget, QTabW
     QFormLayout, QDialogButtonBox, QCheckBox, QFrame, QComboBox)
 
 from .domain import (units, number, chf, KINDS, TIME_REASON_CHOICES, MILITARY_REASON,
-                     is_military_note, SALARY_AMOUNTS, SALARY_TEXT,
+                     is_military_note, is_military_record, SALARY_AMOUNTS, SALARY_TEXT,
                      SALARY_FLAGS, salary_totals, scheduled_work_minutes, worked_minutes)
 from .widgets import FormDialog, line, numeric, combo, day, day_value, label, button, guarded, Table, confirm, Disclosure
 
@@ -317,14 +317,13 @@ class TimeRecordDialog(FormDialog):
         if minimum_day:
             minimum = date.fromisoformat(minimum_day) if isinstance(minimum_day, str) else minimum_day
             self.fields["day"].setMinimumDate(QDate(minimum.year, minimum.month, minimum.day))
-        reason = r.get("code", "")
-        if reason == "M" and is_military_note(r.get("note")):
-            reason = MILITARY_REASON
+        reason = MILITARY_REASON if is_military_record(r) else r.get("code", "")
         self.add("code", "Grund der Abweichung",
                  combo([(title, code) for code, title in TIME_REASON_CHOICES.items()], reason))
         initial = worked_minutes(r) if row else scheduled_work_minutes(date.today())
         self.hours = numeric(initial / 60, " h")
         self.hours.setRange(0, 24)
+        self.hours.setEnabled(reason != MILITARY_REASON)
         self.add("hours", "Stunden", self.hours)
         self.add("rapport_number", "Rapportnummer", line(r.get("rapport_number", ""), "optional; nur intern im Programm"))
         self.add("note", "Bemerkung", line(r.get("note", ""), "z. B. Baustelle Zürich"))
@@ -332,7 +331,7 @@ class TimeRecordDialog(FormDialog):
                      "Bei Ferien, bezogener Überzeit, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit werden hier die Abwesenheitsstunden erfasst. "
                      "Regelzeit: Montag–Donnerstag 8.75 h, Freitag 8.25 h. "
                      "Für eine Stunde weniger vor einem Feiertag wählst du «Feiertag» und trägst 1.00 h ein. "
-                     "Wähle für Militärdienst den eigenen Grund. Bei «Andere begründete Minderzeit» ist eine kurze Bemerkung erforderlich.", "muted")
+                     "Bei Militärdienst setzt das Programm die Eingabe auf 0.00 h. Bei «Andere begründete Minderzeit» ist eine kurze Bemerkung erforderlich.", "muted")
         hint.setWordWrap(True)
         self.form.addRow("", hint)
         if not row:
@@ -340,7 +339,12 @@ class TimeRecordDialog(FormDialog):
         self.fields["code"].currentIndexChanged.connect(self._code_changed)
 
     def _code_changed(self):
-        if not self.row:
+        military = self.fields["code"].currentData() == MILITARY_REASON
+        was_military = not self.hours.isEnabled()
+        self.hours.setEnabled(not military)
+        if was_military and not military and is_military_note(self.fields["note"].text()):
+            self.fields["note"].setText(self.fields["note"].text().partition(":")[2].strip())
+        if military or was_military or not self.row:
             self._set_default_hours()
 
     def _day_changed(self):
@@ -350,7 +354,7 @@ class TimeRecordDialog(FormDialog):
         value = self.fields["day"].date()
         selected_day = date(value.year(), value.month(), value.day())
         code = self.fields["code"].currentData() or ""
-        minutes = scheduled_work_minutes(selected_day)
+        minutes = 0 if code == MILITARY_REASON else scheduled_work_minutes(selected_day)
         self.hours.setValue(minutes / 60)
 
     @guarded
@@ -421,21 +425,22 @@ class BulkTimeDialog(FormDialog):
         hint = label("Wähle einen Zeitraum und die gewünschten Wochentage. Ohne Abweichungsgrund erfasst die Automatik normale Arbeit. "
                      "Mit Ferien, bezogener Überzeit, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit erfasst sie die vollständige "
                      "Abwesenheitszeit je ausgewähltem Tag. Für eine Teilabwesenheit die Automatik ausschalten und die Stunden eintragen. "
-                     "Wähle für Militärdienst den eigenen Grund. Bei «Andere begründete Minderzeit» bitte den konkreten Grund angeben.", "muted")
+                     "Bei Militärdienst setzt das Programm die Eingabe auf 0.00 h. Bei «Andere begründete Minderzeit» bitte den konkreten Grund angeben.", "muted")
         hint.setWordWrap(True)
         self.form.addRow("", hint)
         self.regular.toggled.connect(self._state)
         self.fields["start_day"].dateChanged.connect(self._update_preview)
         self.fields["end_day"].dateChanged.connect(self._update_preview)
-        self.fields["code"].currentIndexChanged.connect(self._update_preview)
+        self.fields["code"].currentIndexChanged.connect(self._state)
         for check in self.weekdays:
             check.toggled.connect(self._update_preview)
         self.overwrite.toggled.connect(self._update_preview)
         self._state()
-        self._update_preview()
 
     def _state(self):
-        automatic = self.regular.isChecked()
+        military = self.fields["code"].currentData() == MILITARY_REASON
+        automatic = military or self.regular.isChecked()
+        self.regular.setEnabled(not military)
         self.form.setRowVisible(self.automatic_hours, automatic)
         self.form.setRowVisible(self.hours, not automatic)
         self._update_preview()
@@ -472,7 +477,10 @@ class BulkTimeDialog(FormDialog):
     def _update_preview(self):
         dates = self._selected_dates()
         iso_dates = [value.isoformat() for value in dates]
-        if self.regular.isChecked():
+        military = self.fields["code"].currentData() == MILITARY_REASON
+        if military:
+            self.automatic_hours.setText("0.00 h je Tag · Militärdienst")
+        elif self.regular.isChecked():
             counts = {}
             for value in dates:
                 minutes = scheduled_work_minutes(value)
@@ -508,8 +516,12 @@ class BulkTimeDialog(FormDialog):
                   "start_1": None, "end_1": None, "start_2": None, "end_2": None}
         records = []
         for current in self._selected_dates():
-            minutes = scheduled_work_minutes(current) \
-                if self.regular.isChecked() else round(self.hours.value() * 60)
+            if code == MILITARY_REASON:
+                minutes = 0
+            elif self.regular.isChecked():
+                minutes = scheduled_work_minutes(current)
+            else:
+                minutes = round(self.hours.value() * 60)
             records.append({**common, "day": current.isoformat(), "worked_minutes": minutes})
         if not records:
             raise ValueError("Der gewählte Zeitraum enthält keinen ausgewählten Wochentag.")

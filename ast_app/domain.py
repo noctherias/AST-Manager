@@ -15,6 +15,7 @@ TIME_CODES = {
     "H": "Feiertag",
 }
 MILITARY_REASON = "MIL"  # Form selection; stored as M so Excel and older apps can read it.
+MILITARY_NOTES = ("militär", "militärdienst", "militaer", "militaerdienst")
 TIME_REASON_CHOICES = {**TIME_CODES, MILITARY_REASON: "Militärdienst · ohne Ferienabzug"}
 VACATION_DEDUCTION_CODES = {"F", "Z"}
 ABSENCE_TIME_CODES = VACATION_DEDUCTION_CODES | {"K", "U", "M", "H"}
@@ -37,12 +38,17 @@ def normalize_time_code(value) -> str:
 
 def is_military_note(note) -> bool:
     label = str(note or "").split(":", 1)[0].strip().casefold()
-    return label in {"militär", "militärdienst", "militaer", "militaerdienst"}
+    return label in MILITARY_NOTES
+
+
+def is_military_record(record: dict) -> bool:
+    code = normalize_time_code(record.get("code"))
+    return code == MILITARY_REASON or (code in {"M", "F"} and is_military_note(record.get("note")))
 
 
 def time_record_code(record: dict) -> str:
     code = normalize_time_code(record.get("code"))
-    if code == MILITARY_REASON or (code == "F" and is_military_note(record.get("note"))):
+    if is_military_record(record):
         return "M"
     return code
 SALARY_AMOUNTS = [
@@ -150,6 +156,8 @@ def scheduled_work_minutes(value: str | date) -> int:
 
 def worked_minutes(record: dict) -> int:
     """Return the entered minutes, with compatibility for old clock records."""
+    if is_military_record(record):
+        return 0
     direct = record.get("worked_minutes")
     if direct is not None:
         return max(0, int(direct))
@@ -168,6 +176,8 @@ def effective_work_minutes(record: dict) -> int:
     absence hours when the selected reason is vacation, sickness, accident or
     another justified shortfall.
     """
+    if is_military_record(record):
+        return 0
     entered = worked_minutes(record)
     code = time_record_code(record)
     if code in ABSENCE_TIME_CODES:

@@ -501,7 +501,7 @@ class TimeWorkspace(Page):
         row.addWidget(self.pdf_btn)
         row.addWidget(self.export_btn)
         self.cards = self.metrics([("Arbeitszeit", "Summe der erfassten Zeiten", True),
-                                   ("Arbeitstage", "Tage mit eingetragener Arbeitszeit"),
+                                   ("Arbeitstage", "Tage mit tatsächlich geleisteter Arbeit"),
                                    ("Abwesenheiten", "Tage mit einem Code")])
         self.table = Table(["Datum", "Wochentag", "Eingabe", "IST-Arbeit", "Sollzeit", "Abweichung",
                             "Grund", "Rapportnummer", "Bemerkung"])
