@@ -1,0 +1,2 @@
+RewriteEngine On
+RewriteRule ^sync\.php$ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]

@@ -1,17 +1,15 @@
 <?php
 declare(strict_types=1);
 
-const DATA_LIMIT = 8388608;
-
 function shared_data(PDO $db, array $config, array $user, string $action, string $method): never
 {
     // Each enabled account must be entitled to read and update the entire
     // shared dataset. Ordinary pilot accounts cannot access these actions.
-    if (!in_array($user['email'], $config['shared_data_users'] ?? [], true)) {
+    if (!in_array($user['email'], $config['shared_data_users'], true)) {
         respond(403, ['error' => 'Kein Zugriff auf den gemeinsamen Datenstand.']);
     }
-    $workspace = $config['shared_data_workspace'] ?? '';
-    if (!is_string($workspace) || !preg_match('/\A[0-9a-f]{32}\z/', $workspace)) {
+    $workspace = shared_data_workspace($config);
+    if ($workspace === null) {
         respond(503, ['error' => 'Kein gemeinsamer Datenstand konfiguriert.']);
     }
     if ($method === 'GET' && in_array($action, ['data-head', 'data-read'], true)) {
@@ -29,8 +27,8 @@ function shared_data(PDO $db, array $config, array $user, string $action, string
     if ($method !== 'POST' || $action !== 'data-write') {
         respond(404, ['error' => 'Unbekannte Funktion.']);
     }
-    $raw = file_get_contents('php://input', false, null, 0, DATA_LIMIT + 1);
-    if ($raw === false || strlen($raw) > DATA_LIMIT) {
+    $raw = file_get_contents('php://input', false, null, 0, SYNC_DATA_LIMIT + 1);
+    if ($raw === false || strlen($raw) > SYNC_DATA_LIMIT) {
         respond(413, ['error' => 'Der gemeinsame Datenstand ist zu gross.']);
     }
     $body = json_decode($raw, false, 32);

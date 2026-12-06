@@ -25,12 +25,10 @@ def main():
     from ast_app.theme import apply_theme
     from ast_app.window import MainWindow
 
-    if sync_preview:
-        args.demo = True
     folder = "AST-Synchronisation-Testversion" if sync_preview else "AST-Erfassungstool"
     root = args.data_dir or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / folder
     root.mkdir(parents=True, exist_ok=True)
-    filename = "ast-demo.sqlite3" if args.demo else "ast.sqlite3"
+    filename = "ast-demo.sqlite3" if args.demo else ("ast-sync-preview.sqlite3" if sync_preview else "ast.sqlite3")
     logging.basicConfig(filename=root / "ast.log", level=logging.INFO, encoding="utf-8",
                         format="%(asctime)s %(levelname)s %(message)s")
     QLocale.setDefault(QLocale(QLocale.Language.German, QLocale.Country.Switzerland))
@@ -46,11 +44,11 @@ def main():
     db = None
     try:
         db = Database(root / filename)
-        if args.demo:
+        if args.demo or (sync_preview and args.smoke_test):
             seed_demo(db)
         settings = db.settings()
         run_automatic_backups(db, root / "backups",
-                              "" if args.demo else settings.get("backup_directory", ""),
+                              "" if args.demo or sync_preview else settings.get("backup_directory", ""),
                               settings.get("backup_retention_days", "30"))
 
         class ExceptionBridge(QObject):
@@ -74,8 +72,11 @@ def main():
         window = MainWindow(db, args.demo)
         if sync_preview:
             window.setWindowTitle("AST Verwaltung · Synchronisation-Testversion")
+            window.version_label.setText("Synchronisation-Testversion 2")
         window.exception_bridge = exception_bridge
         if args.smoke_test:
+            if sync_preview and not args.demo and not window.pages[4].shared_data.isEnabled():
+                raise RuntimeError("Gemeinsamer Datenstand fehlt in der Testversion.")
             window.show()
             for index in range(len(window.pages)):
                 window.navigate(index)
@@ -93,7 +94,8 @@ def main():
             window.close()
             return 0
         window.show()
-        window.updates.start()
+        if not sync_preview:
+            window.updates.start()
         return app.exec()
     except Exception as exc:
         logging.exception("Application startup failed")

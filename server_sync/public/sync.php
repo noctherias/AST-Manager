@@ -18,7 +18,9 @@ if (!in_array(strtolower((string) ($_SERVER['HTTPS'] ?? '')), ['on', '1'], true)
     respond(403, ['error' => 'HTTPS erforderlich.']);
 }
 
-require dirname(__DIR__) . '/private/database.php';
+if (realpath($_SERVER['DOCUMENT_ROOT'] ?? '') !== __DIR__) {
+    respond(503, ['error' => 'Der Webstamm muss auf das öffentliche Dienstverzeichnis zeigen.']);
+}
 
 function enforce_login_limit(PDO $db, string $email, string $secret): void
 {
@@ -51,8 +53,16 @@ function enforce_login_limit(PDO $db, string $email, string $secret): void
 try {
     $action = $_GET['action'] ?? '';
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
+    require dirname(__DIR__) . '/private/database.php';
     $config = sync_config();
     $db = sync_database($config);
+    if ($action === 'health' && $method === 'GET') {
+        $hasSchema = $db->query('SELECT id FROM ast_sync_dataset WHERE id=1')->fetchColumn();
+        if (!$hasSchema || !shared_data_workspace($config) || !$config['shared_data_users']) {
+            respond(503, ['service' => 'AST-Sync', 'ready' => false]);
+        }
+        respond(200, ['service' => 'AST-Sync', 'protocol' => 1, 'ready' => true]);
+    }
     if ($action === 'login' && $method === 'POST') {
         $raw = file_get_contents('php://input', false, null, 0, 4097);
         $body = json_decode($raw, true);
@@ -80,7 +90,7 @@ try {
             ->execute([hash('sha256', $token), $user['id']]);
         respond(200, ['token' => $token, 'expires_in' => 3600]);
     }
-    if (!preg_match('/\ABearer ([0-9a-f]{64})\z/', $_SERVER['HTTP_AUTHORIZATION'] ?? '', $matches)) {
+    if (!preg_match('/\ABearer ([0-9a-f]{64})\z/', $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '', $matches)) {
         respond(401, ['error' => 'Anmeldung erforderlich.']);
     }
     $hash = hash('sha256', $matches[1]);
