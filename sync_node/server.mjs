@@ -291,7 +291,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const db = openStore(databasePath());
   const code = beginSetup(db);
   const app = createApp(db);
-  app.listen(port, "127.0.0.1", () => {
+  const host = process.env.AST_SYNC_BIND || "0.0.0.0";
+  app.listen(port, host, () => {
     console.log("AST-Sync bereit auf Port " + port);
     if (code) console.log("Einmaliger AST-Einrichtungscode: " + code);
   });

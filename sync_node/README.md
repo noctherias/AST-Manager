@@ -34,6 +34,15 @@ Beginne mit Testdaten. Die Testversion verwendet eigene Datenordner.
 [Node.js-Website bei Infomaniak erstellen](https://www.infomaniak.com/en/support/faq/2537/create-a-nodejs-website-with-infomaniak).
 [Startbefehl und Port einstellen](https://www.infomaniak.com/en/support/faq/2535/modify-the-configuration-of-an-infomaniak-nodejs-site).
 
+### Bestehende Testversion aktualisieren
+
+Falls Node.js im Manager aktiv ist und du trotzdem die Wartungsseite siehst,
+verwende das korrigierte Serverpaket. Bei einem vorhandenen Projekt genügt
+es, die Datei `server.mjs` im Ausführungsordner durch die neue Version
+zu ersetzen. Klicke danach auf **Neu starten** und öffne die HTTPS-Adresse
+ohne `:3000`. Node.js lauscht damit auch an der Schnittstelle, über die
+Infomaniak Anfragen an den Dienst weiterleitet.
+
 ## 2. Erstes Konto und zwei PCs freigeben
 
 1. Kopiere aus der **Infomaniak-Startkonsole** den **einmaligen
