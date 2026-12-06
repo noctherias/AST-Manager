@@ -261,6 +261,35 @@ class UiTests(unittest.TestCase):
                                        ("08.09.2026", "−2.00 h", "Überzeit bezogen")):
             self.assertEqual(table_rows[workday][-2:], [delta, reason])
 
+    def test_excel_preview_uses_selected_month_without_saving_an_export(self):
+        employee = self.db.employees()[0]
+        page = TimeWorkspace(self.db, lambda: None, lambda: None)
+        page.show_person(employee["id"])
+        page.export_month.setCurrentIndex(page.export_month.findData(2))
+        paths = []
+        displayed = []
+
+        def print_pdf(path, person, year, records, company, employment_start, *, month):
+            self.assertEqual(person["id"], employee["id"])
+            self.assertEqual(month, 2)
+            self.assertIn(f"{year}-02", path.name)
+            paths.append(path)
+            return report_pdf(path, "Februar", "Test", ["Tag"], [["Montag"]], "")
+
+        def inspect_preview(dialog):
+            self.assertEqual(dialog.windowTitle(), "Excel-Druckvorschau")
+            self.assertEqual(dialog.document.pageCount(), 1)
+            self.assertTrue(paths[0].is_file())
+            displayed.append(True)
+
+        with (patch("ast_app.experience.export_timesheet_pdf", side_effect=print_pdf),
+              patch("ast_app.experience.PdfPreview.exec", new=inspect_preview),
+              patch("ast_app.experience.save_path") as save):
+            page.excel_preview_btn.click()
+        self.assertEqual(displayed, [True])
+        save.assert_not_called()
+        self.assertFalse(paths[0].parent.exists())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.temp.name) / "ui.sqlite3")

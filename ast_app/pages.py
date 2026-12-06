@@ -58,15 +58,16 @@ def save_path(parent, title, name, extension="pdf", export_key="debtors_pdf", su
 
 
 class PdfPreview(QDialog):
-    def __init__(self, parent, path):
+    def __init__(self, parent, path, *, title="PDF-Vorschau", heading=None, open_external=True):
         super().__init__(parent)
-        self.setWindowTitle("PDF-Vorschau")
+        self.setWindowTitle(title)
         self.resize(920, 900)
         layout = QVBoxLayout(self)
         row = QHBoxLayout()
-        row.addWidget(label(Path(path).name, "sectionTitle"))
+        row.addWidget(label(heading or Path(path).name, "sectionTitle"))
         row.addStretch()
-        row.addWidget(button("Im PDF-Programm öffnen", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).resolve())))))
+        if open_external:
+            row.addWidget(button("Im PDF-Programm öffnen", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).resolve())))))
         row.addWidget(button("Schliessen", self.accept))
         layout.addLayout(row)
         self.document = QPdfDocument(self)

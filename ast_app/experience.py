@@ -2,7 +2,9 @@
 import json
 import os
 import re
+import tempfile
 from datetime import date
+from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFrame, QStackedWidget,
                               QMenu, QButtonGroup, QDialog, QHeaderView, QMessageBox, QFileDialog,
@@ -500,10 +502,12 @@ class TimeWorkspace(Page):
         self.export_btn = button("Excel speichern", self.export_excel, True)
         row.addWidget(button("Excel importieren", self.import_excel))
         self.export_month = combo([("Ganzes Jahr", None), *((name, index) for index, name in enumerate(MONTH_NAMES, 1))])
-        self.export_month.setAccessibleName("Zeitraum für Excel- und PDF-Export")
-        self.export_month.setToolTip("Wähle das ganze Kalenderjahr oder einen einzelnen Monat für beide Exporte.")
+        self.export_month.setAccessibleName("Zeitraum für die Vorschau und den Export")
+        self.export_month.setToolTip("Wähle das ganze Kalenderjahr oder einen einzelnen Monat für Vorschau, Excel und PDF.")
         row.addWidget(self.export_month)
         row.addWidget(self.pdf_btn)
+        self.excel_preview_btn = button("Excel-Vorschau", self.preview_excel)
+        row.addWidget(self.excel_preview_btn)
         row.addWidget(self.export_btn)
         self.cards = self.metrics([("Arbeitszeit", "Summe der erfassten Zeiten", True),
                                    ("Arbeitstage", "Tage mit tatsächlich geleisteter Arbeit"),
@@ -616,6 +620,7 @@ class TimeWorkspace(Page):
         self.cards[2].set(str(absences))
         self.export_btn.setEnabled(bool(self.employee))
         self.pdf_btn.setEnabled(bool(self.employee))
+        self.excel_preview_btn.setEnabled(bool(self.employee))
         self.selection()
 
     def selection(self):
@@ -670,13 +675,33 @@ class TimeWorkspace(Page):
                          "pdf", "timesheets_pdf", folders)
         if not path:
             return
+        PdfPreview(self, self._print_timesheet(path, year, month)).exec()
+
+    @guarded
+    def preview_excel(self):
+        if not self.employee:
+            return
+        year = self.year.currentData()
+        month = self.export_month.currentData()
+        with tempfile.TemporaryDirectory(prefix="ast-excel-vorschau-") as folder:
+            path = Path(folder) / timesheet_pdf_filename(self.employee, year, month)
+            result = self._print_timesheet(path, year, month)
+            period = f"{MONTH_NAMES[month - 1]} {year}" if month else str(year)
+            preview = PdfPreview(self, result, title="Excel-Druckvorschau",
+                                 heading=f"Stundennachweis · {period}", open_external=False)
+            try:
+                preview.exec()
+            finally:
+                preview.document.close()
+                preview.deleteLater()
+
+    def _print_timesheet(self, path, year, month):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            result = export_timesheet_pdf(path, self.employee, year, self.current_records,
-                                          self.db.settings().get("company", ""), self.employment_start(), month=month)
+            return export_timesheet_pdf(path, self.employee, year, self.current_records,
+                                        self.db.settings().get("company", ""), self.employment_start(), month=month)
         finally:
             QApplication.restoreOverrideCursor()
-        PdfPreview(self, result).exec()
 
     @guarded
     def export_excel(self):
