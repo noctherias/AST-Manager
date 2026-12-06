@@ -18,8 +18,8 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from . import __version__
 
 ASSET_NAME = "AST-Verwaltung-Setup-x64.exe"
-SYNC_PREVIEW_TAG = "sync-preview-1"
-SYNC_PREVIEW_ASSET = "AST-Verwaltung-Sync-Testversion-Windows.zip"
+SYNC_PREVIEW_TAG = "sync-preview-3"
+SYNC_PREVIEW_ASSET = "AST-Verwaltung-Sync-Vorschau-Windows.zip"
 MAX_INSTALLER = 400 * 1024 * 1024
 
 

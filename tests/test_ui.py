@@ -41,6 +41,23 @@ QLocale.setDefault(QLocale(QLocale.Language.German, QLocale.Country.Switzerland)
 
 
 class UiTests(unittest.TestCase):
+    def test_current_installation_can_open_shared_data_settings(self):
+        original = self.db.path
+        window = MainWindow(self.db)
+        try:
+            page = window.pages[4]
+            index = page.tabs.indexOf(page.shared_data)
+            self.assertEqual(page.tabs.tabText(index), "Gemeinsamer Datenstand")
+            self.assertTrue(page.shared_data.isEnabled())
+            self.assertEqual(page.shared_data.db.path, original)
+            self.assertIsNone(page.shared_data.token)
+            self.assertFalse(page.shared_data.timer.isActive())
+            self.db.save_settings({"company": "Zentral aktualisiert"})
+            page.shared_data.updated.emit()
+            self.assertEqual(page.company_fields["company"].text(), "Zentral aktualisiert")
+        finally:
+            window.close()
+
     def test_tables_allow_multiple_selected_rows(self):
         table = Table(["Wert"])
         table.populate([["A"], ["B"], ["C"]], [10, 11, 12])

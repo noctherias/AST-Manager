@@ -821,6 +821,12 @@ class Settings(SettingsPage):
         company = self.tabs.widget(2)
         self.tabs.setTabText(2, "Meine Firma")
         self.tabs.setCurrentIndex(0)
+        from .shared_data_ui import SharedDataPage
+        self.shared_data = SharedDataPage(
+            db, legacy_running=lambda: hasattr(self, "_sync_thread"),
+            editing_company=lambda: any(field.hasFocus() for field in self.company_fields.values()),
+        )
+        self.tabs.addTab(self.shared_data, "Gemeinsamer Datenstand")
         self.update_settings = UpdateSettings(db, controller)
         self.tabs.addTab(self.update_settings, "Updates")
         appearance = QWidget()
@@ -843,6 +849,22 @@ class Settings(SettingsPage):
         company.layout().insertWidget(0, self.company_status)
         self.refresh()
         for w in self.company_fields.values(): w.editingFinished.connect(self.persist_company)
+
+    def _web_client(self):
+        if self.shared_data.job or self.shared_data.token:
+            raise ValueError("Dieser Arbeitsplatz verwendet den gemeinsamen Datenstand.")
+        return super()._web_client()
+
+    def run_automatic_web_sync(self):
+        if self.shared_data.job or self.shared_data.token:
+            return
+        super().run_automatic_web_sync()
+
+    @guarded
+    def restore(self):
+        if self.shared_data.job or self.shared_data.token:
+            raise ValueError("Bitte vor dem Wiederherstellen den gemeinsamen Abgleich anhalten.")
+        return super().restore()
 
     @guarded
     def persist_company(self):

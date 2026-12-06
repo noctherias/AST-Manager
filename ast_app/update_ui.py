@@ -247,7 +247,7 @@ class UpdateSettings(QWidget):
         self.preview_status.setVisible(bool(release or error))
         if self.preview_job:
             return
-        message = ("Synchronisations-Testversion verfügbar. Das ZIP startet separat mit Demodaten."
+        message = ("Synchronisations-Testversion verfügbar. Das ZIP verwendet separate Testdatenordner."
                    if release else f"Testversion konnte nicht geprüft werden: {error}" if error else "")
         self.preview_status.setText(message)
 
