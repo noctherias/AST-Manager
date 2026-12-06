@@ -10,6 +10,7 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 from .documents import resource_path
+from .database import Database
 from .timesheet_excel import _remove_calc_chain, _replace_cell, _replace_formula_cell
 
 
@@ -150,7 +151,8 @@ def export_payroll_book(destination, employee, year, records, company_settings=N
     city = str(settings.get("city") or "Aarburg").strip()
     xml = _replace_cell(xml, "J21", f"{city}, {date.today():%d.%m.%Y}", "string")
 
-    by_month = {int(record["month"]): record for record in records if int(record["year"]) == int(year)}
+    by_month = {int(record["month"]): {**record, **Database.payroll_amounts(record)}
+                for record in records if int(record["year"]) == int(year)}
     latest = by_month[max(by_month)] if by_month else {}
     for column, key in RATE_COLUMNS.items():
         if column == "J" and latest.get("bvg_mode") == "fixed":
@@ -168,16 +170,10 @@ def export_payroll_book(destination, employee, year, records, company_settings=N
                 xml = _replace_formula_cell(xml, f"J{row}", f"{fixed / 100:.2f}", fixed / 100)
                 continue
             rate = int(record.get(key) or 0) / 100000
-            deduction = round(round(int(record.get("gross") or 0) * int(record.get(key) or 0) / 100000) / 50) * 50
+            deduction = int(record.get(key.removesuffix("_rate")) or 0)
             xml = _replace_formula_cell(xml, f"{column}{row}",
                                         f"ROUND(C{row}*{rate:.8f}*2,0)/2", deduction / 100)
-        percentage_keys = ["ahv_rate", "alv_rate", "nbuv_rate", "ktv_rate", "pk_rate"]
-        deductions = sum(
-            round(round(int(record.get("gross") or 0) * int(record.get(key) or 0) / 100000) / 50) * 50
-            for key in percentage_keys)
-        deductions += (int(record.get("bvg_amount") or 0) if record.get("bvg_mode") == "fixed" else
-                       round(round(int(record.get("gross") or 0) * int(record.get("bvg_rate") or 0) / 100000) / 50) * 50)
-        net = int(record.get("gross") or 0) - deductions + int(record.get("allowance") or 0)
+        net = int(record.get("net") or 0)
         xml = _replace_formula_cell(xml, f"M{row}", f"C{row}-SUM(F{row}:K{row})+L{row}", net / 100)
     for column in ("C", "F", "G", "H", "I", "J", "K", "L", "M"):
         total = 0

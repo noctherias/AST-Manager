@@ -7,7 +7,8 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QWidget, QTabW
 
 from .domain import (units, number, chf, KINDS, TIME_REASON_CHOICES, MILITARY_REASON,
                      is_military_note, is_military_record, SALARY_AMOUNTS, SALARY_TEXT,
-                     SALARY_FLAGS, salary_totals, scheduled_work_minutes, worked_minutes)
+                     SALARY_FLAGS, calendar_work_minutes, company_holidays, salary_totals,
+                     scheduled_work_minutes, worked_minutes)
 from .widgets import FormDialog, line, numeric, combo, day, day_value, label, button, guarded, Table, confirm, Disclosure
 
 
@@ -320,7 +321,7 @@ class TimeRecordDialog(FormDialog):
         reason = MILITARY_REASON if is_military_record(r) else r.get("code", "")
         self.add("code", "Grund der Abweichung",
                  combo([(title, code) for code, title in TIME_REASON_CHOICES.items()], reason))
-        initial = worked_minutes(r) if row else scheduled_work_minutes(date.today())
+        initial = worked_minutes(r) if row else calendar_work_minutes(self.fields["day"].date().toPython())
         self.hours = numeric(initial / 60, " h")
         self.hours.setRange(0, 24)
         self.hours.setEnabled(reason != MILITARY_REASON)
@@ -354,12 +355,20 @@ class TimeRecordDialog(FormDialog):
         value = self.fields["day"].date()
         selected_day = date(value.year(), value.month(), value.day())
         code = self.fields["code"].currentData() or ""
-        minutes = 0 if code == MILITARY_REASON else scheduled_work_minutes(selected_day)
+        if code == MILITARY_REASON:
+            minutes = 0
+        elif code == "H":
+            minutes = scheduled_work_minutes(selected_day)
+        else:
+            minutes = calendar_work_minutes(selected_day)
         self.hours.setValue(minutes / 60)
 
     @guarded
     def submit(self):
         values = self.values()
+        workday = date.fromisoformat(values["day"])
+        if values["code"] == "F" and workday in company_holidays(workday.year):
+            raise ValueError("Dieser Tag ist ein Betriebsfeiertag. Dafür werden keine Ferien erfasst.")
         values["employee_id"] = self.employee["id"]
         values["worked_minutes"] = round(values.pop("hours") * 60)
         values.update(start_1=None, end_1=None, start_2=None, end_2=None, break_minutes=0)
@@ -421,6 +430,7 @@ class BulkTimeDialog(FormDialog):
         self.overwrite = QCheckBox("Bereits erfasste Tage überschreiben")
         self.form.addRow("", self.overwrite)
         self.preview = label("", "muted")
+        self.preview.setWordWrap(True)
         self.form.addRow("Auswahl", self.preview)
         hint = label("Wähle einen Zeitraum und die gewünschten Wochentage. Ohne Abweichungsgrund erfasst die Automatik normale Arbeit. "
                      "Mit Ferien, bezogener Überzeit, Krankheit, Unfall, Feiertag oder anderer begründeter Minderzeit erfasst sie die vollständige "
@@ -449,13 +459,19 @@ class BulkTimeDialog(FormDialog):
         start = date.fromisoformat(day_value(self.fields["start_day"]))
         end = date.fromisoformat(day_value(self.fields["end_day"]))
         selected = {index for index, check in enumerate(self.weekdays) if check.isChecked()}
+        code = self.fields["code"].currentData() or ""
+        skip_holidays = code == "F" or (not code and self.regular.isChecked())
         dates = []
+        skipped = []
         current = start
         while current <= end:
             if current.weekday() in selected:
-                dates.append(current)
+                if skip_holidays and current in company_holidays(current.year):
+                    skipped.append(current)
+                else:
+                    dates.append(current)
             current += timedelta(days=1)
-        return dates
+        return dates, skipped
 
     def _preset(self, mode):
         start = date.fromisoformat(day_value(self.fields["start_day"]))
@@ -475,7 +491,7 @@ class BulkTimeDialog(FormDialog):
         self.fields["end_day"].setDate(QDate(end.year, end.month, end.day))
 
     def _update_preview(self):
-        dates = self._selected_dates()
+        dates, holidays = self._selected_dates()
         iso_dates = [value.isoformat() for value in dates]
         military = self.fields["code"].currentData() == MILITARY_REASON
         if military:
@@ -497,6 +513,9 @@ class BulkTimeDialog(FormDialog):
         action = (f"{len(iso_dates)} Tage werden überschrieben oder neu erfasst."
                   if self.overwrite.isChecked() else
                   f"{len(iso_dates) - occupied} Tage werden neu erfasst; {occupied} bestehende werden ausgelassen.")
+        if holidays:
+            dates_text = ", ".join(value.strftime("%d.%m.%Y") for value in holidays)
+            action += f" Feiertage ausgelassen: {dates_text}."
         self.preview.setText(action)
 
     @guarded
@@ -515,7 +534,8 @@ class BulkTimeDialog(FormDialog):
                   "note": self.fields["note"].text(), "break_minutes": 0,
                   "start_1": None, "end_1": None, "start_2": None, "end_2": None}
         records = []
-        for current in self._selected_dates():
+        dates, holidays = self._selected_dates()
+        for current in dates:
             if code == MILITARY_REASON:
                 minutes = 0
             elif self.regular.isChecked():
@@ -524,6 +544,8 @@ class BulkTimeDialog(FormDialog):
                 minutes = round(self.hours.value() * 60)
             records.append({**common, "day": current.isoformat(), "worked_minutes": minutes})
         if not records:
+            if holidays:
+                raise ValueError("Die ausgewählten Tage sind Betriebsfeiertage und werden ausgelassen.")
             raise ValueError("Der gewählte Zeitraum enthält keinen ausgewählten Wochentag.")
         self.result_counts = self.db.save_time_records(records, self.overwrite.isChecked())
         self.accept()

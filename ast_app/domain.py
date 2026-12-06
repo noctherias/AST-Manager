@@ -1,8 +1,10 @@
 """Business rules translated from the supplied cells; no Excel runtime."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
+import re
 
 KINDS = {"vacation": "Ferien", "overtime": "Überzeit", "sick": "Krankheit", "accident": "Unfall"}
 TIME_CODES = {
@@ -154,6 +156,38 @@ def scheduled_work_minutes(value: str | date) -> int:
     return 0
 
 
+def _easter_sunday(year: int) -> date:
+    """Gregorian Easter date, used by the AST holiday calendar."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month, day = divmod(h + l - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+@lru_cache(maxsize=16)
+def company_holidays(year: int) -> frozenset[date]:
+    """Full-day holidays configured by the original AST Excel template."""
+    easter = _easter_sunday(year)
+    return frozenset({
+        date(year, 1, 1), date(year, 1, 2),
+        easter - timedelta(days=2), easter, easter + timedelta(days=1),
+        easter + timedelta(days=39), easter + timedelta(days=49), easter + timedelta(days=50),
+        date(year, 8, 1), date(year, 12, 25), date(year, 12, 26), date(year, 12, 31),
+    })
+
+
+def calendar_work_minutes(value: str | date) -> int:
+    day = date.fromisoformat(value) if isinstance(value, str) else value
+    return 0 if day in company_holidays(day.year) else scheduled_work_minutes(day)
+
+
 def worked_minutes(record: dict) -> int:
     """Return the entered minutes, with compatibility for old clock records."""
     if is_military_record(record):
@@ -181,7 +215,7 @@ def effective_work_minutes(record: dict) -> int:
     entered = worked_minutes(record)
     code = time_record_code(record)
     if code in ABSENCE_TIME_CODES:
-        return max(0, scheduled_work_minutes(record["day"]) - entered)
+        return max(0, calendar_work_minutes(record["day"]) - entered)
     return entered
 
 
@@ -193,10 +227,40 @@ def target_work_minutes(record: dict) -> int:
     a shortened day (for example one hour before a holiday) and keeps the
     normal daily target.
     """
-    scheduled = scheduled_work_minutes(record["day"])
+    scheduled = calendar_work_minutes(record["day"])
     if normalize_time_code(record.get("code")) == "H" and worked_minutes(record) >= scheduled:
         return 0
     return scheduled
+
+
+def report_time_record(record: dict) -> dict:
+    """Use the same holiday and legacy-overtime interpretation in all views."""
+    day = date.fromisoformat(record["day"])
+    code = time_record_code(record)
+    if day in company_holidays(day.year) and code in ABSENCE_TIME_CODES - {"H"}:
+        return {**record, "code": "H", "worked_minutes": 0}
+    note = " ".join(str(record.get("note") or "").casefold().split())
+    if (not is_military_record(record) and code in ("", "F", "M")
+            and re.search(r"\b(?:überzeit|ueberzeit) eingezogen\b", note)
+            and not re.search(r"\b(?:keine|nicht) (?:überzeit|ueberzeit) eingezogen\b", note)):
+        minutes = worked_minutes(record)
+        if not code:
+            minutes = max(0, calendar_work_minutes(day) - minutes)
+        if minutes:
+            return {**record, "code": "Z", "worked_minutes": minutes}
+    return record
+
+
+def time_balance_delta(record: dict) -> int:
+    if time_record_code(record) == "K":
+        return 0
+    return effective_work_minutes(record) - target_work_minutes(record)
+
+
+def percentage_deduction(gross_cents: int, rate: int) -> int:
+    """Calculate a percentage deduction, rounding half up to CHF 0.50."""
+    half_francs, remainder = divmod(gross_cents * rate, 100_000 * 50)
+    return (half_francs + (remainder >= 2_500_000)) * 50
 
 
 def invoice_state(amount: int, paid: int, due: str, today=None) -> str:

@@ -11,8 +11,7 @@ from .widgets import Page, Table, Metric, Disclosure, label, button, combo, line
 from .pages import Receivables, SettingsPage, SalaryPage, save_path, PdfPreview
 from .dialogs import EmployeeDialog, InvoiceDialog, TimeRecordDialog, BulkTimeDialog, ManualReminderDialog
 from .domain import (TIME_CODES, is_military_note, chf, number, display_date, effective_work_minutes,
-                     target_work_minutes, worked_minutes,
-                     vacation_target)
+                     report_time_record, target_work_minutes, time_balance_delta, worked_minutes, vacation_target)
 from .documents import report_pdf
 from .timesheet_excel import export_timesheet, monthly_summary
 from .excel_import import import_timesheet
@@ -504,7 +503,7 @@ class TimeWorkspace(Page):
         self.cards = self.metrics([("Arbeitszeit", "Summe der erfassten Zeiten", True),
                                    ("Arbeitstage", "Tage mit tatsächlich geleisteter Arbeit"),
                                    ("Abwesenheiten", "Tage mit einem Code")])
-        self.table = Table(["Datum", "Wochentag", "Eingabe", "IST-Arbeit", "Sollzeit", "Abweichung",
+        self.table = Table(["Datum", "Wochentag", "Eingabe", "IST-Arbeit", "Sollzeit", "Saldo +/−",
                             "Grund", "Rapportnummer", "Bemerkung"])
         self.layout.addWidget(self.table, 1)
         row, self.selection_hint = selection_bar(self.layout, "Wähle einen Tag aus oder erfasse einen neuen.")
@@ -530,6 +529,8 @@ class TimeWorkspace(Page):
         code = record["code"]
         if code == "M" and is_military_note(record.get("note")):
             return "Militärdienst"
+        if code == "K":
+            return f"Krankheit · {worked_minutes(record) / 60:.2f} h"
         return TIME_CODES.get(code, code)
 
     @staticmethod
@@ -590,7 +591,8 @@ class TimeWorkspace(Page):
         workdays = 0
         absences = 0
         weekdays = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
-        for record in self.current_records:
+        for source in self.current_records:
+            record = report_time_record(source)
             day_value = date.fromisoformat(record["day"])
             entered = worked_minutes(record)
             worked = effective_work_minutes(record)
@@ -598,7 +600,7 @@ class TimeWorkspace(Page):
             total += worked
             workdays += int(worked > 0)
             absences += int(bool(record["code"]))
-            difference = "–" if not scheduled and not worked else self._difference(worked - scheduled)
+            difference = "–" if not scheduled and not worked else self._difference(time_balance_delta(record))
             rows.append([display_date(record["day"]), weekdays[day_value.weekday()], self._duration(entered),
                          self._duration(worked), self._duration(scheduled), difference,
                          self._reason(record), record.get("rapport_number", ""),
@@ -664,7 +666,8 @@ class TimeWorkspace(Page):
             return
         weekdays = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
         rows = []
-        for record in self.current_records:
+        for source in self.current_records:
+            record = report_time_record(source)
             day_value = date.fromisoformat(record["day"])
             entered = worked_minutes(record)
             worked = effective_work_minutes(record)
@@ -672,7 +675,7 @@ class TimeWorkspace(Page):
             rows.append([
                 display_date(record["day"]), weekdays[day_value.weekday()],
                 f"{entered / 60:.2f} h", f"{worked / 60:.2f} h", f"{scheduled / 60:.2f} h",
-                self._difference(worked - scheduled),
+                self._difference(time_balance_delta(record)),
                 self._reason(record), record.get("rapport_number", ""), record["note"],
             ])
         totals = {key: 0 for key in ("worked", "overtime", "vacation", "sick", "accident", "other", "overtime_taken", "holiday")}
@@ -687,7 +690,7 @@ class TimeWorkspace(Page):
                    f"Ferien-Soll {vacation_target(self.employee, year, self.employment_start()) / 100:.2f} h")
         name = f"{self.employee['first_name']} {self.employee['last_name']}"
         result = report_pdf(path, "Stundennachweis · " + name, f"Kalenderjahr {year}",
-                            ["Datum", "Wochentag", "Eingabe", "IST", "SOLL", "Abweichung", "Grund", "Rapportnr.", "Bemerkung"],
+                            ["Datum", "Wochentag", "Eingabe", "IST", "SOLL", "Saldo +/−", "Grund", "Rapportnr.", "Bemerkung"],
                             rows, summary, [54, 54, 42, 42, 42, 48, 96, 72, 242])
         PdfPreview(self, result).exec()
 

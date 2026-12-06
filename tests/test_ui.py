@@ -216,6 +216,31 @@ class UiTests(unittest.TestCase):
         self.assertGreater(pdf_path.stat().st_size, 1000)
         trusted.assert_called_once_with(excel_path.parent)
 
+    def test_timesheet_and_pdf_agree_on_sickness_and_legacy_overtime(self):
+        employee = self.db.employees()[0]
+        self.db.save_time_records([
+            {"employee_id": employee["id"], "day": "2026-09-07", "worked_minutes": 240, "code": "K"},
+            {"employee_id": employee["id"], "day": "2026-09-08", "worked_minutes": 120, "code": "M",
+             "note": "Überzeit eingezogen"},
+        ], True)
+        page = TimeWorkspace(self.db, lambda: None, lambda: None)
+        page.show_person(employee["id"])
+        page.year.setCurrentIndex(page.year.findData(2026))
+        page.use_hired.setChecked(False)
+        with (patch("ast_app.experience.save_path", return_value="test.pdf"),
+              patch("ast_app.experience.report_pdf") as report,
+              patch("ast_app.experience.PdfPreview")):
+            page.export_pdf()
+        pdf_rows = {row[0]: row[2:7] for row in report.call_args.args[4]}
+        table_rows = {
+            page.table.item(row, 0).text(): [page.table.item(row, col).text() for col in range(2, 7)]
+            for row in range(page.table.rowCount())
+        }
+        for workday, delta, reason in (("07.09.2026", "+0.00 h", "Krankheit · 4.00 h"),
+                                       ("08.09.2026", "−2.00 h", "Überzeit bezogen")):
+            self.assertEqual(pdf_rows[workday], table_rows[workday])
+            self.assertEqual(pdf_rows[workday][-2:], [delta, reason])
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.db = Database(Path(self.temp.name) / "ui.sqlite3")
@@ -583,6 +608,22 @@ class UiTests(unittest.TestCase):
         records = {row["day"]: row["worked_minutes"] for row in self.db.time_records(employee["id"], 2026)}
         self.assertEqual([records[f"2026-01-0{day}"] for day in range(5, 9)], [525, 525, 525, 525])
         self.assertEqual(records["2026-01-09"], 495)
+
+    def test_bulk_vacation_preview_and_save_skip_company_holidays(self):
+        employee = self.db.employees()[0]
+        dialog = BulkTimeDialog(None, self.db, employee, 2026)
+        dialog.fields["start_day"].setDate(QDate(2026, 1, 1))
+        dialog.fields["end_day"].setDate(QDate(2026, 1, 5))
+        reason = dialog.fields["code"]
+        reason.setCurrentIndex(reason.findData("F"))
+        dialog.overwrite.setChecked(True)
+        self.assertIn("Feiertage ausgelassen: 01.01.2026, 02.01.2026", dialog.preview.text())
+        self.assertIn("8.75 h gesamt", dialog.automatic_hours.text())
+        dialog.submit()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        days = {row["day"] for row in self.db.time_records(employee["id"], 2026) if row["code"] == "F"}
+        self.assertTrue({"2026-01-01", "2026-01-02"}.isdisjoint(days))
+        self.assertIn("2026-01-05", days)
 
     def test_bulk_time_dialog_shows_manual_hours_only_when_automatic_is_disabled(self):
         employee = self.db.employees()[0]

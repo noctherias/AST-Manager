@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .domain import (ABSENCE_TIME_CODES, KINDS, TIME_CODES, is_military_record, is_military_note, time_record_code,
-                     iso, invoice_state, normalize_time_code, period_balance,
+                     calendar_work_minutes, iso, invoice_state, normalize_time_code, percentage_deduction, period_balance,
                      salary_totals, scheduled_work_minutes, worked_minutes)
 
 SCHEMA = """
@@ -437,7 +437,7 @@ class Database:
         scheduled = scheduled_work_minutes(d["day"])
         if d["code"] in ABSENCE_TIME_CODES and d["worked_minutes"] > scheduled:
             raise ValueError("Die Abwesenheitszeit darf die Sollzeit dieses Tages nicht überschreiten.")
-        if d["worked_minutes"] < scheduled and d["code"] != "H" and d["code"] not in ABSENCE_TIME_CODES:
+        if not d["code"] and d["worked_minutes"] < calendar_work_minutes(d["day"]):
             raise ValueError("Bitte einen Grund für die geringere IST-Zeit auswählen.")
         if d["code"] == "M" and not d["note"]:
             raise ValueError("Bitte die andere Minderzeit unter Bemerkung kurz begründen.")
@@ -489,7 +489,7 @@ class Database:
                 deductions[name] = int(record.get("bvg_amount") or 0)
             else:
                 rate = int(record.get(name + "_rate") or 0)
-                deductions[name] = round(round(gross * rate / 100000) / 50) * 50
+                deductions[name] = percentage_deduction(gross, rate)
         total = sum(deductions.values())
         return {**deductions, "deductions": total,
                 "net": gross - total + int(record.get("allowance") or 0)}

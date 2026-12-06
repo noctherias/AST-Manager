@@ -5,6 +5,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from ast_app.payroll_excel import export_payroll_book, import_payroll_book
+from ast_app.database import Database
 
 
 NS = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -15,6 +16,19 @@ def cell(root, reference):
 
 
 class PayrollExcelTests(unittest.TestCase):
+    def test_half_franc_rounding_matches_the_app_in_monthly_and_annual_cells(self):
+        employee = {"first_name": "Max", "last_name": "Muster", "code": "TEST"}
+        record = {"year": 2026, "month": 1, "gross": 225000, "ahv_rate": 5300}
+        self.assertEqual(Database.payroll_amounts(record)["ahv"], 11950)
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "lohn.xlsx"
+            export_payroll_book(target, employee, 2026, [record], {})
+            with zipfile.ZipFile(target) as exported:
+                sheet = ET.fromstring(exported.read("xl/worksheets/sheet1.xml"))
+        self.assertIn("ROUND(C30*0.053", cell(sheet, "F30").findtext("x:f", namespaces=NS))
+        for reference, expected in {"F30": 119.5, "F45": 119.5, "M30": 2130.5, "M45": 2130.5}.items():
+            self.assertEqual(float(cell(sheet, reference).findtext("x:v", namespaces=NS)), expected)
+
     def test_template_is_filled_and_formulas_remain_active(self):
         employee = {
             "first_name": "Lena", "last_name": "Muster", "code": "AST-007",

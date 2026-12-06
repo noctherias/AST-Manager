@@ -18,8 +18,9 @@ import zipfile
 from xml.etree import ElementTree as ET
 
 from .documents import resource_path
-from .domain import (ABSENCE_TIME_CODES, MILITARY_NOTES, effective_work_minutes, is_military_note,
-                     is_military_record, time_record_code, scheduled_work_minutes, vacation_target, worked_minutes)
+from .domain import (ABSENCE_TIME_CODES, MILITARY_NOTES, calendar_work_minutes, company_holidays,
+                     effective_work_minutes, is_military_note, is_military_record, report_time_record,
+                     target_work_minutes, time_balance_delta, time_record_code, vacation_target, worked_minutes)
 
 
 MONTH_SHEETS = {month: f"xl/worksheets/sheet{month + 5}.xml" for month in range(1, 13)}
@@ -235,7 +236,7 @@ def _use_direct_hours_formula(xml: str, year=None, month=None, employment_start=
             xml = _replace_formula_cell(xml, f"K{row}", "0", 0)
             continue
         target = (f'IF(A{row}="",0,IF(AND(J{row}="H",IF(D{row}="",0,D{row})>=N{row}),0,'
-                  f'IF(AND(C{row}<>"",J{row}=""),'
+                  f'IF(C{row}<>"",'
                   f'IFERROR(VLOOKUP(B{row},Feiertage,3,FALSE)*N{row},N{row}),N{row})))')
         if employment_start and year and month:
             start = (date.fromisoformat(employment_start) if isinstance(employment_start, str)
@@ -327,6 +328,24 @@ def _remove_annual_calendar_formatting(xml: str) -> str:
     )
     xml = re.sub(r'<x14:conditionalFormattings>.*?</x14:conditionalFormattings>',
                  "", xml, flags=re.DOTALL)
+    return xml
+
+
+def _annual_reason_codes(xml, year, records_by_day, holidays, employment_start):
+    for month, (_, _, column) in enumerate(ANNUAL_MONTH_COLUMNS, 1):
+        sheet = MONTH_NAMES[month - 1]
+        for day_number in range(1, 32):
+            if not _valid_day(year, month, day_number):
+                continue
+            workday = date(year, month, day_number)
+            row = day_number + 3
+            if employment_start and workday < employment_start:
+                xml = _replace_cell(xml, f"{column}{row}", None)
+                continue
+            record = records_by_day.get(workday, {})
+            code = "H" if workday in holidays else time_record_code(record)
+            formula = f'IF({sheet}!C{row}<>"","H",UPPER({sheet}!J{row}&""))'
+            xml = _replace_formula_cell(xml, f"{column}{row}", formula, code, "string")
     return xml
 
 
@@ -545,65 +564,17 @@ def _decimal_hours(minutes: int | None):
     return format(int(minutes) / 60, ".15g")
 
 
-def _easter_sunday(year: int) -> date:
-    """Gregorian Easter date, used by the supplied holiday calendar."""
-    a = year % 19
-    b, c = divmod(year, 100)
-    d, e = divmod(b, 4)
-    f = (b + 8) // 25
-    g = (b - f + 1) // 3
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = divmod(c, 4)
-    l = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 22 * l) // 451
-    month = (h + l - 7 * m + 114) // 31
-    day = (h + l - 7 * m + 114) % 31 + 1
-    return date(year, month, day)
-
-
-def company_holidays(year: int) -> set[date]:
-    """Full-day holidays configured by the original AST Excel template."""
-    easter = _easter_sunday(int(year))
-    return {
-        date(year, 1, 1), date(year, 1, 2),
-        easter - timedelta(days=2), easter, easter + timedelta(days=1),
-        easter + timedelta(days=39), easter + timedelta(days=49),
-        easter + timedelta(days=50),
-        date(year, 8, 1), date(year, 12, 25), date(year, 12, 26), date(year, 12, 31),
-    }
-
-
 def monthly_target_minutes(year: int, month: int, employment_start: str | date | None = None) -> int:
     """Scheduled full-time hours for one calendar month, excluding holidays."""
-    holidays = company_holidays(int(year))
     day = date(int(year), int(month), 1)
     start = (date.fromisoformat(employment_start) if isinstance(employment_start, str)
              else employment_start)
     total = 0
     while day.month == int(month):
-        if day not in holidays and (not start or day >= start):
-            total += scheduled_work_minutes(day)
+        if not start or day >= start:
+            total += calendar_work_minutes(day)
         day += timedelta(days=1)
     return total
-
-
-def _interpret_overtime_note(record: dict, day: date, holidays: set[date]) -> dict:
-    """Convert explicitly noted overtime drawdown to the export's absence hours."""
-    code = time_record_code(record)
-    note = " ".join(str(record.get("note") or "").casefold().split())
-    if (is_military_record(record) or code not in ("", "F", "M")
-            or not re.search(r"\b(?:überzeit|ueberzeit) eingezogen\b", note)):
-        return record
-    if re.search(r"\b(?:keine|nicht) (?:überzeit|ueberzeit) eingezogen\b", note):
-        return record
-
-    entered = worked_minutes(record)
-    if not code:
-        target = 0 if day in holidays else scheduled_work_minutes(day)
-        entered = max(0, target - entered)
-    if entered == 0:
-        return record
-    return {**record, "code": "Z", "worked_minutes": entered}
 
 
 def monthly_summary(records: list[dict], year: int, month: int) -> dict[str, int]:
@@ -611,33 +582,31 @@ def monthly_summary(records: list[dict], year: int, month: int) -> dict[str, int
     reason_keys = {"F": "vacation", "K": "sick", "U": "accident", "M": "other",
                    "Z": "overtime_taken", "H": "holiday"}
     result = dict.fromkeys(("worked", "overtime", *reason_keys.values()), 0)
-    holidays = company_holidays(year)
-    for record in records:
-        day = date.fromisoformat(record["day"])
+    for source in records:
+        day = date.fromisoformat(source["day"])
         if day.year != year or day.month != month:
             continue
-        scheduled = scheduled_work_minutes(day)
+        record = report_time_record(source)
         entered = worked_minutes(record)
         actual = effective_work_minutes(record)
         code = time_record_code(record)
         result["worked"] += actual
-        if not code and day in holidays:
-            scheduled = 0
-        if actual > scheduled:
-            result["overtime"] += actual - scheduled
+        result["overtime"] += max(0, time_balance_delta(record))
         if code in reason_keys:
-            result[reason_keys[code]] += scheduled if is_military_record(record) else entered
+            absence = entered if code == "H" else target_work_minutes(record) - actual
+            result[reason_keys[code]] += absence
     return result
 
 
 def _write_monthly_summary(xml: str, summary: dict[str, int]) -> str:
     rows = (
         (36, "Überstunden erarbeitet (h)", "overtime", 'SUMIF(M4:M34,">0")'),
-        (37, "Überzeit bezogen · Z (h)", "overtime_taken", 'SUMIF(J4:J34,"Z",D4:D34)'),
+        (37, "Überzeit bezogen · Z (h)", "overtime_taken", 'SUMIF(J4:J34,"Z",L4:L34)-SUMIF(J4:J34,"Z",K4:K34)'),
         (38, "Überzeitsaldo · Gutschrift / Ferienbezug (h)", "overtime_balance", "P36-P37"),
-        (39, "Bezogene Ferien · F (h)", "vacation", 'SUMIF(J4:J34,"F",D4:D34)'),
-        (40, "Krankheit · K (h)", "sick", 'SUMIF(J4:J34,"K",D4:D34)'),
-        (41, "Unfall · U (h)", "accident", 'SUMIF(J4:J34,"U",D4:D34)'),
+        (39, "Bezogene Ferien · F (h)", "vacation", 'SUMIF(J4:J34,"F",L4:L34)-SUMIF(J4:J34,"F",K4:K34)'),
+        (40, "Krankheit · K · saldoneutral (h)", "sick",
+         'SUMIF(J4:J34,"K",L4:L34)-SUMIF(J4:J34,"K",K4:K34)'),
+        (41, "Unfall · U (h)", "accident", 'SUMIF(J4:J34,"U",L4:L34)-SUMIF(J4:J34,"U",K4:K34)'),
         (42, "Begründete Minderzeit, z. B. Militär · M (h)", "other",
          'SUMIF(J4:J34,"M",L4:L34)-SUMIF(J4:J34,"M",K4:K34)'),
         (44, "Tatsächlich gearbeitet (h)", "worked", "SUM(K4:K34)"),
@@ -660,7 +629,7 @@ def _remove_legacy_monthly_summary(xml: str) -> str:
 
 
 def _simplify_annual_summary(xml: str, year: int, vacation_hours: float,
-                             monthly_summaries: dict, vacation_balances: dict,
+                             monthly_summaries: dict, monthly_targets: dict, vacation_balances: dict,
                              employment_start: date | None = None) -> str:
     year_start = date(year, 1, 1)
     start_of_entitlement = max(year_start, employment_start or year_start)
@@ -691,7 +660,7 @@ def _simplify_annual_summary(xml: str, year: int, vacation_hours: float,
         for key, value in summary.items():
             annual_totals[key] += value
         xml = _replace_cached_value(
-            xml, f"{column}35", _decimal_hours(monthly_target_minutes(year, month_index, employment_start))
+            xml, f"{column}35", _decimal_hours(monthly_targets[month_index])
         )
         for target_row, source_row, key in summary_rows:
             xml = _replace_formula_cell(xml, f"{column}{target_row}",
@@ -713,7 +682,7 @@ def _simplify_annual_summary(xml: str, year: int, vacation_hours: float,
     for row, value in annual_values.items():
         xml = _replace_formula_cell(xml, f"AL{row}", f"SUM(B{row}:AK{row})",
                                     _decimal_hours(value))
-    year_target = sum(monthly_target_minutes(year, month, employment_start) for month in range(1, 13))
+    year_target = sum(monthly_targets.values())
     # AL35 is the master of Excel's shared AL35:AL50 formula group. Replacing
     # the formula itself leaves its dependent cells orphaned and Excel then
     # rejects the workbook. Only refresh its cached result.
@@ -835,11 +804,12 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
     for record in records:
         day = date.fromisoformat(record["day"])
         if day.year == year and (not start or day >= start):
-            by_day[day] = _interpret_overtime_note(record, day, holidays)
+            by_day[day] = report_time_record(record)
     annual_vacation_hours = vacation_target(employee, year, employment_start) / 100
     records_for_year = list(by_day.values())
     monthly_summaries = {month: monthly_summary(records_for_year, year, month) for month in MONTH_SHEETS}
     vacation_balances = {}
+    monthly_targets = {}
     vacation_change_minutes = 0
     # One restrained palette is used in the month and annual summaries. This
     # prevents the same colour from meaning two different categories.
@@ -890,6 +860,7 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
         else:
             xml = _replace_formula_cell(xml, "F36", "0", 0)
         running_minutes = carry_minutes
+        month_target = 0
         for day_number in range(1, 32):
             row = day_number + 3
             if not _valid_day(year, month, day_number):
@@ -902,13 +873,12 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
                 continue
             current_day = date(year, month, day_number)
             record = by_day.get(current_day)
-            target = 0 if current_day in holidays or (start and current_day < start) else scheduled_work_minutes(current_day)
-            code = time_record_code(record) if record else ""
-            if (code == "H"
-                    and worked_minutes(record) >= scheduled_work_minutes(current_day)):
+            target = target_work_minutes(record) if record else calendar_work_minutes(current_day)
+            if start and current_day < start:
                 target = 0
             actual = effective_work_minutes(record) if record else 0
-            difference = actual - target if record and code != "K" else 0
+            difference = time_balance_delta(record) if record else 0
+            month_target += target
             running_minutes += difference
             xml = _replace_cached_value(xml, f"K{row}", _decimal_hours(actual))
             xml = _replace_cached_value(xml, f"L{row}", _decimal_hours(target))
@@ -920,8 +890,8 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
         summary["overtime_balance"] = summary["overtime"] - summary["overtime_taken"]
         xml = _remove_legacy_monthly_summary(xml)
         xml = _write_monthly_summary(xml, summary)
-        xml = _replace_formula_cell(xml, "F37", "SUM(L4:L34)",
-                                    _decimal_hours(monthly_target_minutes(year, month, employment_start)))
+        monthly_targets[month] = month_target
+        xml = _replace_formula_cell(xml, "F37", "SUM(L4:L34)", _decimal_hours(month_target))
         # Carry forward only the variance of days actually recorded in AST.
         # The legacy formula subtracted the complete monthly target even when
         # a month contained no entries, creating balances such as -1635 h.
@@ -960,8 +930,9 @@ def export_timesheet(destination, employee: dict, year: int, records: list[dict]
 
     annual_name = "xl/worksheets/sheet18.xml"
     annual = members[annual_name].decode("utf-8")
-    annual = _simplify_annual_summary(annual, year, annual_vacation_hours, monthly_summaries,
+    annual = _simplify_annual_summary(annual, year, annual_vacation_hours, monthly_summaries, monthly_targets,
                                       vacation_balances, start)
+    annual = _annual_reason_codes(annual, year, by_day, holidays, start)
     annual = _remove_annual_calendar_formatting(annual)
     annual = _widen_annual_hour_columns(annual)
     annual = _set_row_heights(annual, {1: 24, 2: 20, 3: 24,

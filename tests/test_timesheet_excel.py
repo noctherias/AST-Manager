@@ -280,6 +280,7 @@ class TimesheetExcelTests(unittest.TestCase):
             {"day": "2026-01-13", "worked_minutes": 240, "code": "K", "note": "Krankheit"},
             {"day": "2026-01-14", "worked_minutes": 90, "code": "Z", "note": "Überzeit eingezogen"},
         ]
+        self.assertEqual(monthly_summary(records, 2026, 1)["overtime_taken"], 270)
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "export.xlsm"
             export_timesheet(target, employee, 2026, records)
@@ -315,7 +316,7 @@ class TimesheetExcelTests(unittest.TestCase):
                 annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
                 self.assertAlmostEqual(float(cell(october, "P40").find("x:v", NS).text), 12.25)
                 self.assertEqual(cell(october, "P40").find("x:f", NS).text,
-                                 'SUMIF(J4:J34,"K",D4:D34)')
+                                 'SUMIF(J4:J34,"K",L4:L34)-SUMIF(J4:J34,"K",K4:K34)')
                 self.assertAlmostEqual(float(cell(october, "K11").find("x:v", NS).text), 8.75)
                 self.assertAlmostEqual(float(cell(october, "K12").find("x:v", NS).text), 4.75)
                 self.assertEqual(float(cell(october, "K13").findtext("x:v", namespaces=NS)), 0)
@@ -332,6 +333,22 @@ class TimesheetExcelTests(unittest.TestCase):
                 for marker in (b"#REF!", b"#VALUE!", b"#N/A"):
                     self.assertNotIn(marker, package)
 
+    def test_holidays_never_debit_vacation_or_overtime(self):
+        records = [
+            {"day": "2026-01-01", "worked_minutes": 525, "code": "F", "note": "Ferien"},
+            {"day": "2026-01-02", "worked_minutes": 495, "code": "Z"},
+            {"day": "2026-01-05", "worked_minutes": 525, "code": "F"},
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "export.xlsm"
+            export_timesheet(target, {"first_name": "Max", "last_name": "Muster", "code": "TEST"}, 2026, records)
+            with zipfile.ZipFile(target) as exported:
+                january = ET.fromstring(exported.read("xl/worksheets/sheet6.xml"))
+                annual = ET.fromstring(exported.read("xl/worksheets/sheet18.xml"))
+        for reference, value in {"L4": 0, "L5": 0, "P37": 0, "P39": 8.75, "P43": 164.25}.items():
+            self.assertEqual(float(cell(january, reference).findtext("x:v", namespaces=NS)), value)
+        self.assertEqual(cell(annual, "D4").findtext("x:v", namespaces=NS), "H")
+        self.assertEqual(cell(annual, "D5").findtext("x:v", namespaces=NS), "H")
     def test_apprentice_receives_annual_vacation_target(self):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "apprentice.xlsm"
