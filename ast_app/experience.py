@@ -851,18 +851,18 @@ class Settings(SettingsPage):
         for w in self.company_fields.values(): w.editingFinished.connect(self.persist_company)
 
     def _web_client(self):
-        if self.shared_data.job or self.shared_data.token:
+        if self.shared_data.active:
             raise ValueError("Dieser Arbeitsplatz verwendet den gemeinsamen Datenstand.")
         return super()._web_client()
 
     def run_automatic_web_sync(self):
-        if self.shared_data.job or self.shared_data.token:
+        if self.shared_data.active:
             return
         super().run_automatic_web_sync()
 
     @guarded
     def restore(self):
-        if self.shared_data.job or self.shared_data.token:
+        if self.shared_data.active:
             raise ValueError("Bitte vor dem Wiederherstellen den gemeinsamen Abgleich anhalten.")
         return super().restore()
 

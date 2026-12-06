@@ -40,6 +40,9 @@ Source: "..\dist\AST-Verwaltung\*"; DestDir: "{app}"; Flags: ignoreversion recur
 Name: "{group}\AST Manager"; Filename: "{app}\AST-Verwaltung.exe"
 Name: "{group}\AST Manager Demo"; Filename: "{app}\AST-Verwaltung.exe"; Parameters: "--demo"
 
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "AST-Verwaltung"; Flags: dontcreatekey uninsdeletevalue
+
 [Run]
 Filename: "{app}\AST-Verwaltung.exe"; Description: "AST Manager starten"; Flags: nowait postinstall skipifsilent; Check: NotUpdate
 Filename: "{app}\AST-Verwaltung.exe"; Parameters: "{code:UpdateParameters}"; Flags: nowait runasoriginaluser; Check: IsUpdate

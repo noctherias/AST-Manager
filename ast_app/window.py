@@ -137,6 +137,9 @@ class MainWindow(QMainWindow):
         shared_data.setEnabled(not demo)
         shared_data.presence.connect(self.storage_label.setText)
         shared_data.updated.connect(self.refresh_after_shared_data)
+        if not demo:
+            shared_data.configure_windows_start()
+            QTimer.singleShot(0, shared_data.resume)
         for page in self.pages:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)

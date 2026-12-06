@@ -8,13 +8,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import Qt, QLocale, QCoreApplication, QEvent, QDate
+from PySide6.QtCore import Qt, QLocale, QCoreApplication, QDeadlineTimer, QEvent, QDate, QSettings
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QMessageBox, QDialog, QLineEdit, QPlainTextEdit,
                                QAbstractSpinBox, QTableWidgetSelectionRange)
 
 from ast_app.database import Database
+from ast_app.central_sync import CentralSyncSessionExpired, CentralSyncUnavailable
 from ast_app.demo import seed_demo
 from ast_app.window import MainWindow
 from ast_app.experience import timesheet_filename
@@ -57,6 +58,93 @@ class UiTests(unittest.TestCase):
             self.assertEqual(page.company_fields["company"].text(), "Zentral aktualisiert")
         finally:
             window.close()
+
+    def test_shared_data_resumes_after_close_and_reauthenticates(self):
+        def wait_for_job(page):
+            deadline = QDeadlineTimer(3000)
+            while page.job is not None and not deadline.hasExpired():
+                QTest.qWait(10)
+            self.assertIsNone(page.job)
+
+        address = "https://sync.example.test"
+        device_key = "a" * 64
+        password = "Lokales Testkennwort"
+        with (patch("ast_app.shared_data_ui.CentralSyncClient") as client_factory,
+              patch("ast_app.shared_data_ui.protect_secret", side_effect=lambda value: "encrypted:" + value),
+              patch("ast_app.shared_data_ui.unprotect_secret", side_effect=lambda value: value.removeprefix("encrypted:")),
+              patch("ast_app.shared_data_ui.synchronize", return_value=(1, False)) as synchronize):
+            client = client_factory.return_value
+            client.login.return_value = "test-session"
+            window = MainWindow(self.db)
+            try:
+                page = window.pages[4].shared_data
+                page.address.setText(address)
+                page.email.setText("test@example.test")
+                page.password.setText(password)
+                page.device_key.setText(device_key)
+                page.connect_data(False)
+                wait_for_job(page)
+                self.assertEqual(self.db.settings()["central_data_enabled"], "1")
+                self.assertNotEqual(self.db.settings()["central_data_password"], password)
+            finally:
+                window.close()
+            self.assertEqual(self.db.settings()["central_data_enabled"], "1")
+
+            client.login.side_effect = [CentralSyncUnavailable("offline"), "new-session", "renewed-session"]
+            reopened = MainWindow(self.db)
+            try:
+                page = reopened.pages[4].shared_data
+                QTest.qWait(10)
+                wait_for_job(page)
+                self.assertTrue(page.timer.isActive())
+                self.assertIsNone(page.token)
+                page.poll()
+                wait_for_job(page)
+                self.assertEqual(page.token, "new-session")
+                self.assertFalse(synchronize.call_args.kwargs["initialize"])
+
+                synchronize.side_effect = [CentralSyncSessionExpired("expired"), (1, False)]
+                page.poll()
+                wait_for_job(page)
+                self.assertIsNone(page.token)
+                page.poll()
+                wait_for_job(page)
+                self.assertEqual(page.token, "renewed-session")
+                client.login.assert_called_with("test@example.test", password, device_key=device_key)
+                page.disconnect()
+                self.assertEqual(self.db.settings()["central_data_enabled"], "0")
+                self.assertEqual(self.db.settings()["central_data_password"], "")
+            finally:
+                reopened.close()
+
+            login_count = client.login.call_count
+            paused = MainWindow(self.db)
+            try:
+                QTest.qWait(10)
+                self.assertEqual(client.login.call_count, login_count)
+            finally:
+                paused.close()
+
+    @unittest.skipUnless(os.name == "nt", "Windows-Autostart")
+    def test_windows_start_option_registers_and_removes_only_ast(self):
+        from ast_app.shared_data_ui import SharedDataPage, WINDOWS_STARTUP_KEY
+
+        registry = QSettings(str(Path(self.temp.name) / "startup.ini"), QSettings.Format.IniFormat)
+        registry.setValue("Unrelated", "unchanged")
+        page = SharedDataPage(self.db)
+        with (patch("ast_app.shared_data_ui.sys.frozen", True, create=True),
+              patch("ast_app.shared_data_ui.QSettings", side_effect=lambda *_: registry) as settings):
+            settings.Status = QSettings.Status
+            settings.Format = QSettings.Format
+            page.configure_windows_start()
+            self.assertFalse(page.windows_start.isChecked())
+            page.windows_start.setChecked(True)
+            self.assertEqual(registry.value(WINDOWS_STARTUP_KEY), page.startup_command)
+            self.assertIn("--data-dir", page.startup_command)
+            page.windows_start.setChecked(False)
+            self.assertIsNone(registry.value(WINDOWS_STARTUP_KEY))
+            self.assertEqual(registry.value("Unrelated"), "unchanged")
+        page.close()
 
     def test_tables_allow_multiple_selected_rows(self):
         table = Table(["Wert"])

@@ -18,6 +18,14 @@ class CentralSyncSessionExpired(CentralSyncError):
     pass
 
 
+class CentralSyncLoginRejected(CentralSyncError):
+    pass
+
+
+class CentralSyncUnavailable(CentralSyncError):
+    pass
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -56,13 +64,17 @@ class CentralSyncClient:
             if error.code == 401:
                 raise CentralSyncSessionExpired("Anmeldung fehlgeschlagen oder Sitzung abgelaufen.") from error
             if error.code == 403 and action == "login":
-                raise CentralSyncError("Anmeldung abgelehnt. Bitte Geräteschlüssel und HTTPS-Adresse prüfen.") from error
+                raise CentralSyncLoginRejected("Anmeldung abgelehnt. Bitte Geräteschlüssel und HTTPS-Adresse prüfen.") from error
             messages = {403: "Dieser Zugang ist für die Funktion nicht freigeschaltet.",
                         413: "Der gemeinsame Datenstand ist zu gross.",
                         429: "Zu viele Anmeldeversuche. Bitte später erneut versuchen."}
+            if error.code == 429 or 500 <= error.code < 600:
+                raise CentralSyncUnavailable(messages.get(error.code, f"Serverantwort HTTP {error.code}.")) from error
             raise CentralSyncError(messages.get(error.code, f"Serverantwort HTTP {error.code}.")) from error
-        except (URLError, OSError, UnicodeError, json.JSONDecodeError) as error:
-            raise CentralSyncError("Server nicht erreichbar oder ungültige Antwort.") from error
+        except (URLError, OSError) as error:
+            raise CentralSyncUnavailable("Server nicht erreichbar.") from error
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise CentralSyncError("Ungültige Serverantwort.") from error
 
     def check_connection(self, email, password):
         token = self.login(email, password)
